@@ -1335,14 +1335,17 @@ The concrete instantiation is in [`docs/RELEASES.md`](RELEASES.md). The checks a
 Summary:
 
 - Tag `v<major>.<minor>.<patch>` and publish a GitHub Release from the tag.
-- Assets named `vn-ranger-<version>-<os>-<arch>.zip` (Windows) or `.tar.gz`
-  (macOS, Linux), plus `SHA256SUMS.txt` generated after every build finishes.
-- One top-level directory in the archive: `vn-ranger-<version>/`, containing the
-  binary, `README.md` and `LICENSE`.
+- Windows is the only binary: `vn-ranger-<version>-windows-x86_64.zip`. macOS and Linux
+  build from `vn-ranger-<version>-source.zip`, the tagged tree with `scripts/run.sh`
+  and `scripts/run.bat`. Both archives carry `SHA256SUMS.txt` generated after every
+  build finishes.
+- One top-level directory in each archive: `vn-ranger-<version>/`, containing the
+  binary (or the source tree), `README.md` and `LICENSE`.
 - The binary is `vn-ranger`, never `ranger`: the latter collides with the well-known
   terminal file manager.
-- macOS: universal binary once the build matrix allows it. Linux: build on
-  Ubuntu 22.04 for the oldest glibc. Windows: MSVC with a static CRT.
+- The build matrix is Windows-only as of v0.1.8; the Windows runner type-checks Linux
+  and macOS with clippy, which is what catches a `#[cfg]` mistake. Windows is MSVC with
+  a static CRT.
 - No installers (`.msi`, `.dmg`, `.deb`, `.rpm`, `.AppImage`): the launcher unpacks
   archives.
 - Signing arrives with v0.2.0. Until then, `SHA256SUMS.txt` is the only integrity

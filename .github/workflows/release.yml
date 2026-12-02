@@ -1,7 +1,23 @@
 name: Release
 
-# Publishing a tag is what publishes a release. A tag cannot exist without its
-# binaries, because the build is what attaches them.
+# A tag is what publishes a release, and the build is what attaches the binary to it: a
+# release cannot exist half-finished, because it is created as a draft and only published
+# once the archive, the source folder and `SHA256SUMS.txt` are on it.
+#
+# One platform: Windows x86_64, as a folder zipped whole. The code is not Windows-only —
+# the gate compiles and lints the Linux and macOS targets, which is where a `#[cfg]`
+# mistake or a lint that only exists on one platform gets caught — but the release is the
+# build the person actually runs, and the one they run is the Windows one. An archive
+# nobody executes is an artifact that only pretends to have been tested.
+#
+# The other platforms are not left without a door: the same release carries a source
+# folder (`vn-ranger-<version>-source.zip`) with `scripts/run.sh` and `scripts/run.bat`,
+# so a person on macOS or Linux builds and runs the tagged tree with cargo. The source
+# archive is a folder, not an installer, exactly like the Windows one.
+#
+# The Windows build links the C runtime statically, so the binary runs on a machine with
+# no redistributable installed.
+
 on:
   push:
     tags: ['v*']
@@ -16,13 +32,18 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
   STEM: vn-ranger
+  # `prepare` and `checksums` publish without checking the repository out, and `gh`
+  # otherwise reads the repository from the git remote it cannot find: "failed to run
+  # git: fatal: not a git repository". Naming the repository is what the GitHub CLI asks
+  # for in that case.
   GH_REPO: ${{ github.repository }}
 
 jobs:
-  # A tag is a promise that the commit it names was checked on three platforms. The gate
-  # calls the same workflow a pull request runs rather than a copy of it, so the two cannot
-  # drift: a red check stops the release here, before a draft exists to be published.
+  # The gate calls the workflow a pull request runs rather than a copy of it, so the two
+  # cannot drift: a red check stops the release here, before a draft exists to be
+  # published.
   gate:
     name: Gate
     uses: ./.github/workflows/ci.yml
@@ -56,22 +77,10 @@ jobs:
         include:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            os_name: windows
+            system: windows
             arch: x86_64
             ext: zip
             rustflags: '-C target-feature=+crt-static'
-          - os: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-            os_name: linux
-            arch: x86_64
-            ext: tar.gz
-            rustflags: ''
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            os_name: macos
-            arch: aarch64
-            ext: tar.gz
-            rustflags: ''
     steps:
       - uses: actions/checkout@v4
         with:
@@ -86,14 +95,6 @@ jobs:
           key: release-${{ matrix.target }}
           cache-on-failure: true
 
-      - name: Linux GUI dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libxkbcommon-dev libwayland-dev libx11-dev libxi-dev \
-            libxcursor-dev libxrandr-dev libgl1-mesa-dev
-
       - name: Build
         env:
           RUSTFLAGS: ${{ matrix.rustflags }}
@@ -102,24 +103,56 @@ jobs:
       - name: Package
         shell: bash
         run: |
+          set -euo pipefail
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
           VERSION="${TAG#v}"
-          NAME="${STEM}-${VERSION}-${{ matrix.os_name }}-${{ matrix.arch }}"
+          NAME="${STEM}-${VERSION}-${{ matrix.system }}-${{ matrix.arch }}"
           ROOT="${STEM}-${VERSION}"
           mkdir -p "dist/${ROOT}"
-          if [ "${{ matrix.os_name }}" = "windows" ]; then
-            cp "target/${{ matrix.target }}/release/vn-ranger.exe" "dist/${ROOT}/"
-            cp README.md LICENSE THIRD-PARTY-NOTICES.md "dist/${ROOT}/"
-            # bsdtar writes forward-slash entries; the GNU tar in Git Bash does not
-            # make a zip at all, so the Windows bsdtar is called explicitly.
-            "/c/Windows/System32/tar.exe" -a -c -f "dist/${NAME}.zip" -C dist "${ROOT}"
-          else
-            cp "target/${{ matrix.target }}/release/vn-ranger" "dist/${ROOT}/"
-            cp README.md LICENSE THIRD-PARTY-NOTICES.md "dist/${ROOT}/"
-            (cd dist && tar -czf "${NAME}.tar.gz" "${ROOT}")
-          fi
-          cp "dist/${NAME}.${{ matrix.ext }}" .
-          echo "ASSET=${NAME}.${{ matrix.ext }}" >> "$GITHUB_ENV"
+          cp "target/${{ matrix.target }}/release/vn-ranger.exe" "dist/${ROOT}/"
+          cp README.md LICENSE THIRD-PARTY-NOTICES.md "dist/${ROOT}/"
+          # bsdtar writes forward-slash entries; the GNU tar in Git Bash does not make
+          # a zip at all, so the Windows bsdtar is called explicitly. The folder is what
+          # is zipped, so unpacking it gives one directory with everything in it.
+          "/c/Windows/System32/tar.exe" -a -c -f "dist/${NAME}.zip" -C dist "${ROOT}"
+          cp "dist/${NAME}.zip" .
+          echo "ASSET=${NAME}.zip" >> "$GITHUB_ENV"
+
+      - name: Upload
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          gh release upload "$TAG" "$ASSET" --clobber
+
+  # The source folder is the other half of "Windows only": macOS and Linux get the
+  # tagged tree, `scripts/run.sh` and `scripts/run.bat`, and cargo. It is built from
+  # the same tag the binary is, so the two cannot describe different code.
+  source:
+    name: Source folder
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Package
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          VERSION="${TAG#v}"
+          NAME="${STEM}-${VERSION}-source"
+          ROOT="${STEM}-${VERSION}"
+          mkdir -p dist
+          # `git archive` follows the tracked tree: no target, no local data folder,
+          # and the executable bit on scripts/run.sh travels with it.
+          git archive --format=zip --prefix="${ROOT}/" -o "dist/${NAME}.zip" HEAD
+          cp "dist/${NAME}.zip" .
+          echo "ASSET=${NAME}.zip" >> "$GITHUB_ENV"
 
       - name: Upload
         shell: bash
@@ -131,16 +164,17 @@ jobs:
 
   checksums:
     name: SHA256SUMS.txt
-    needs: build
+    needs: [build, source]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # A checksum file computed before the last upload is a lie, so this job waits
-      # for every build and re-downloads what was actually published.
+      # A checksum file computed before the last upload is a lie, so this job waits for
+      # every build and re-downloads what was actually published.
       - name: Collect and publish SHA256SUMS.txt
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
           mkdir -p assets
           gh release download "$TAG" --pattern '*' --dir assets

@@ -129,9 +129,9 @@ The first build is the slow one: egui, wgpu and winit are most of the tree. Afte
 `cargo xtask ci` is the loop, and it is exactly what CI runs — there is no separate CI
 recipe to discover.
 
-Three platforms are built in CI, and two of them will disagree with your machine. If your
-change contains a `#[cfg]`, hold it to a target you are not on; `AGENTS.md` §5 has the
-command and the reason an attribute on a statement deletes it elsewhere.
+CI runs on Windows and type-checks Linux and macOS from that one runner. If your change
+contains a `#[cfg]`, hold it to a target you are not on; `AGENTS.md` §5 has the two
+commands and the reason an attribute on a statement deletes it elsewhere.
 
 ## 6. Commits and pull requests
 
