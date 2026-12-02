@@ -1281,14 +1281,15 @@ the binary under 13 MB or the release notes carry the number and the reason.
 This is deliberately a minor release, not another 0.1.x. It is held until the 0.1.x line
 has settled; it is not part of that line.
 
-- Signed Windows binaries (Authenticode), Developer ID and notarisation on macOS, and a
-  detached `minisign` signature over the archives on Linux — the same primitive the rule
-  packs already use, which is why the packs ship it first.
+- Signed Windows binaries (Authenticode), and — when macOS and Linux return to the
+  release matrix — Developer ID and notarisation on macOS, and a detached `minisign`
+  signature over the archives on Linux. The primitive is the one the rule packs already
+  use, which is why the packs ship it first.
 - Launcher catalogue integration, install and removal verification, reproducible-build
   notes, and release notes that state exactly what is signed.
-- **Exit:** all three archives are signed and verify; vn-launcher installs and removes
-  the application; no unsigned asset is published; the keys and the release process are
-  documented.
+- **Exit:** every published archive is signed and verifies; vn-launcher installs and
+  removes the application; no unsigned asset is published; the keys and the release
+  process are documented.
 
 ### M8 — v1.0.0, Deep and done
 
@@ -1459,10 +1460,10 @@ external service, nothing to install beside it.
 - **Language:** `cargo xtask language` fails on "fix", "infected", "threat score" and
   "your PC is clean" in the string literals a person sees. It cannot see whether an empty
   state names what was checked, so that half of §5.5 is a review rule rather than a check.
-- **Cross-target clippy:** a developer step before a `#[cfg]` push, not a check of its own:
-  a Windows machine can install a Linux target and may stop inside a dependency, which is
-  why the three-OS matrix — Monday, a pull request, and every release — is the real
-  cross-platform check.
+- **Cross-target clippy:** a CI step on the Windows runner, for the Linux and macOS
+  targets. It is a developer step too, before a `#[cfg]` push; a Windows machine can
+  install a Linux target and may stop inside a dependency, which is why the CI runner
+  also holds the two targets rather than a separate machine.
 - **Fuzzing:** the pack JSON, the journal reader, the plist/registry parsers and the
   restricted Sigma YAML reader, as each parser lands.
 - **The soak:** 24 hours with the tray, the poll, the watcher and the scheduler running,
