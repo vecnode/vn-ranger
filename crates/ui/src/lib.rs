@@ -235,6 +235,12 @@ pub struct Ui {
     pub(crate) only_public: bool,
     pub(crate) confirm_elevate: bool,
     pub(crate) dark: bool,
+    /// The mode the context was last built with, or `None` before the first frame.
+    ///
+    /// The palette is applied when this stops matching `dark`, which is what keeps the
+    /// window from rebuilding its whole style sixty times a second for a value that has
+    /// not changed.
+    applied_dark: Option<bool>,
     pub(crate) open_path: Option<String>,
     /// When the last poll arrived, on egui's clock. `None` until one has.
     led_flash: Option<f64>,
@@ -332,9 +338,10 @@ impl Ui {
             selected_autorun: None,
             only_public: false,
             confirm_elevate: false,
-            // Paper is what a new installation opens on. Dark is one click away in the top
-            // bar, and the choice is remembered once it is made.
+            // Paper is what a new installation opens on. Dark is one choice away on
+            // Settings, and the choice is remembered once it is made.
             dark: false,
+            applied_dark: None,
             open_path: None,
             led_flash: None,
             project_open: false,
@@ -383,8 +390,21 @@ impl Ui {
     }
 
     /// Apply the theme loaded from the settings file.
+    ///
+    /// The palette is built on the next frame rather than here: this method has no context,
+    /// and the one place that knows the window is [`Self::show`].
     pub fn set_dark(&mut self, dark: bool) {
         self.dark = dark;
+    }
+
+    /// Apply the palette now, before the first frame.
+    ///
+    /// The shell calls this once after reading `settings.json`, so a dark window opens dark
+    /// instead of flashing paper for one frame. The first frame also carries the theme
+    /// message to the native title bar, which is why the palette has to be in force by then.
+    pub fn apply_theme(&mut self, ctx: &egui::Context) {
+        theme::apply(ctx, self.dark);
+        self.applied_dark = Some(self.dark);
     }
 
     /// Apply the view loaded from the settings file.
@@ -401,7 +421,12 @@ impl Ui {
     /// Draw one frame and return what the person asked for.
     pub fn show(&mut self, root: &mut egui::Ui, world: &World) -> Vec<Action> {
         let ctx = root.ctx().clone();
-        theme::apply(&ctx, self.dark);
+        if self.applied_dark != Some(self.dark) {
+            self.apply_theme(&ctx);
+        }
+        // The title bar is the one surface egui does not paint, and Windows colours its
+        // caption from a message that can arrive too early: see `refresh_window_theme`.
+        theme::refresh_window_theme(&ctx);
         let mut actions = Vec::new();
         if ctx.input_mut(|input| {
             input.consume_key(egui::Modifiers::COMMAND, egui::Key::K)
@@ -492,7 +517,7 @@ impl Ui {
 
     fn top_bar(&mut self, root: &mut egui::Ui, world: &World, actions: &mut Vec<Action>) {
         egui::Panel::top("top")
-            .exact_size(58.0)
+            .exact_size(theme::TOP_BAR)
             .frame(
                 egui::Frame::new()
                     .fill(theme::window(self.dark))
@@ -587,70 +612,101 @@ impl Ui {
 
     fn rail(&mut self, root: &mut egui::Ui, world: &World) {
         egui::Panel::left("rail")
-            .exact_size(188.0)
+            .resizable(false)
+            .exact_size(theme::RAIL_WIDTH)
             .frame(
                 egui::Frame::new()
-                    .fill(theme::panel(self.dark))
-                    .inner_margin(Margin::symmetric(10, 12)),
+                    .fill(theme::window(self.dark))
+                    .inner_margin(Margin::ZERO),
             )
             .show(root, |ui| {
-                ui.add_space(2.0);
+                ui.spacing_mut().item_spacing.y = 2.0;
+                // The foot is a panel of its own, so the two lines stay at the bottom of
+                // the rail however many pages the groups hold.
+                rail_foot(ui, world);
+
+                let counters = Counters::from_world(world);
+                let mut previous_group = "";
                 for view in View::ALL {
-                    self.nav(ui, view);
-                }
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new("No network · No telemetry")
-                            .size(10.0)
-                            .color(theme::muted(ui)),
-                    );
-                    ui.label(
-                        RichText::new(format!("v{}", world.version))
-                            .size(10.0)
-                            .color(theme::muted(ui)),
-                    );
-                    if world.elevated {
-                        widgets::badge(ui, "ADMIN", theme::ATTENTION);
+                    if view == View::Settings {
+                        continue;
                     }
-                });
+                    if view.group() != previous_group {
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            ui.add_space(18.0);
+                            widgets::micro_label(ui, view.group(), theme::palette(ui.ctx()).text_4);
+                        });
+                        ui.add_space(2.0);
+                        previous_group = view.group();
+                    }
+                    self.nav(ui, view, counters.count_for(view));
+                }
+
+                // Settings is a place you go, like a page, so it closes the list rather
+                // than sitting in a group of one. The divider is what says "section".
+                ui.add_space(14.0);
+                let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+                ui.painter().hline(
+                    rect.x_range(),
+                    rect.center().y,
+                    egui::Stroke::new(1.0, theme::border(ui)),
+                );
+                ui.add_space(6.0);
+                self.nav(ui, View::Settings, None);
             });
     }
 
-    fn nav(&mut self, ui: &mut egui::Ui, view: View) {
-        let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
+    fn nav(&mut self, ui: &mut egui::Ui, view: View, count: Option<Count>) {
+        let palette = theme::palette(ui.ctx());
+        let (rect, response) =
+            ui.allocate_exact_size(vec2(ui.available_width(), theme::RAIL_ROW), Sense::click());
         let selected = self.view == view;
-        let color = if selected {
-            theme::EMBER
-        } else if response.hovered() {
-            ui.visuals().strong_text_color()
-        } else {
-            theme::muted(ui)
-        };
         if selected {
             ui.painter()
-                .rect_filled(rect, CornerRadius::same(8), theme::EMBER.gamma_multiply(0.14));
+                .rect_filled(rect, CornerRadius::ZERO, palette.accent_bg);
+            ui.painter().rect_filled(
+                egui::Rect::from_min_size(rect.min, vec2(3.0, rect.height())),
+                CornerRadius::ZERO,
+                palette.accent,
+            );
         } else if response.hovered() {
             ui.painter()
-                .rect_filled(rect, CornerRadius::same(8), ui.visuals().widgets.hovered.bg_fill);
+                .rect_filled(rect, CornerRadius::ZERO, palette.surface_2);
         }
+        let colour = if selected {
+            palette.accent_text
+        } else {
+            palette.text_2
+        };
         icons::paint(
             ui.painter(),
-            egui::Rect::from_min_size(rect.min + vec2(10.0, 8.5), vec2(15.0, 15.0)),
+            egui::Rect::from_min_size(
+                rect.min + vec2(18.0, (theme::RAIL_ROW - 15.0) / 2.0),
+                vec2(15.0, 15.0),
+            ),
             view_icon(view),
-            color,
-        );
-        ui.painter().text(
-            rect.min + vec2(36.0, 7.0),
-            Align2::LEFT_TOP,
-            view.label(),
-            FontId::proportional(12.5),
             if selected {
-                ui.visuals().strong_text_color()
+                palette.accent_text
             } else {
-                color
+                palette.text_4
             },
         );
+        ui.painter().text(
+            egui::pos2(rect.left() + 43.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            view.label(),
+            FontId::proportional(13.0),
+            colour,
+        );
+        if let Some(count) = count {
+            paint_count(ui, rect, palette, count);
+        }
+        let hover = match count {
+            Some(count) => format!("{} · {}", view.subtitle(), count.sentence(view)),
+            None => view.subtitle().to_owned(),
+        };
+        let response = response.on_hover_text(hover);
         if response.clicked() {
             self.view = view;
             self.search.clear();
@@ -674,6 +730,14 @@ impl Ui {
             if matches!(self.view, View::Processes | View::Startup | View::Listeners) {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     widgets::filter_field(ui, &mut self.search, "Filter…");
+                });
+            } else if self.view == View::Settings {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        RichText::new(if self.dark { "theme dark" } else { "theme light" })
+                            .size(11.0)
+                            .color(theme::muted(ui)),
+                    );
                 });
             }
         });
@@ -1274,6 +1338,207 @@ fn poll_led(ui: &mut egui::Ui, state: LedState) {
     });
 }
 
+fn rail_foot(ui: &mut egui::Ui, world: &World) {
+    let palette = theme::palette(ui.ctx());
+    egui::Panel::bottom("rail_foot")
+        .exact_size(theme::RAIL_FOOT)
+        .frame(
+            egui::Frame::new()
+                .fill(palette.surface)
+                .inner_margin(Margin::symmetric(18, 12)),
+        )
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(vec2(13.0, 13.0), Sense::hover());
+                icons::paint(ui.painter(), rect, icons::Icon::Lock, palette.ok);
+                ui.label(
+                    RichText::new("Everything stays on this machine")
+                        .size(10.5)
+                        .color(palette.text_3),
+                );
+                if world.elevated {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        widgets::badge(ui, "ADMIN", theme::ATTENTION);
+                    });
+                }
+            });
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new(format!("v{} · No network · No telemetry", world.version))
+                    .size(10.5)
+                    .color(palette.text_4),
+            );
+        });
+}
+
+/// What one rail item counts.
+#[derive(Clone, Copy)]
+struct Count {
+    value: usize,
+    urgent: bool,
+}
+
+impl Count {
+    /// The sentence under the pointer, naming what the number is.
+    fn sentence(self, view: View) -> String {
+        let one = self.value == 1;
+        match view {
+            View::Findings => match self.value {
+                0 => "no finding at attention severity".to_owned(),
+                1 => "1 finding at attention severity".to_owned(),
+                value => format!("{value} findings at attention severity"),
+            },
+            View::Processes => match self.value {
+                0 => "no process seen".to_owned(),
+                1 => "1 process seen".to_owned(),
+                value => format!("{value} processes seen"),
+            },
+            View::Startup => match self.value {
+                0 => "no startup item".to_owned(),
+                1 => "1 startup item".to_owned(),
+                value => format!("{value} startup items"),
+            },
+            View::Listeners => match self.value {
+                0 => "no listening socket".to_owned(),
+                1 => "1 listening socket".to_owned(),
+                value => format!("{value} listening sockets"),
+            },
+            View::Changes => match self.value {
+                0 => "no change since the baseline".to_owned(),
+                1 => "1 change since the baseline".to_owned(),
+                value => format!("{value} changes since the baseline"),
+            },
+            View::Packs => {
+                if one {
+                    "1 rule in the loaded pack".to_owned()
+                } else {
+                    format!("{} rules in the loaded pack", self.value)
+                }
+            }
+            View::Clean => {
+                if one {
+                    "1 entry in the last dry run".to_owned()
+                } else {
+                    format!("{} entries in the last dry run", self.value)
+                }
+            }
+            View::Actions => {
+                if one {
+                    "1 quarantined entry".to_owned()
+                } else {
+                    format!("{} quarantined entries", self.value)
+                }
+            }
+            View::Overview | View::Report | View::Settings => String::new(),
+        }
+    }
+}
+
+/// What each rail item counts, from the one world.
+struct Counters {
+    findings: Option<Count>,
+    processes: Option<Count>,
+    startup: Option<Count>,
+    listeners: Option<Count>,
+    changes: Option<Count>,
+    packs: Option<Count>,
+    clean: Option<Count>,
+    actions: Option<Count>,
+}
+
+impl Counters {
+    fn from_world(world: &World) -> Self {
+        let findings = world.snapshot().map(|_| {
+            let value = world
+                .findings
+                .iter()
+                .filter(|finding| finding.severity == vnr_core::Severity::Attention)
+                .count();
+            Count {
+                value,
+                urgent: value > 0,
+            }
+        });
+        let measured = world.snapshot().is_some() || world.live.is_some();
+        let processes = measured.then(|| Count {
+            value: world.processes().len(),
+            urgent: false,
+        });
+        let startup = world.snapshot().map(|snapshot| Count {
+            value: snapshot.autoruns.len(),
+            urgent: false,
+        });
+        let listeners = world.snapshot().map(|snapshot| Count {
+            value: snapshot.listeners.len(),
+            urgent: false,
+        });
+        let changes = world.baseline.as_ref().map(|_| Count {
+            value: world.changes.len(),
+            urgent: false,
+        });
+        let packs = world.packs.active.as_ref().map(|pack| Count {
+            value: pack.rules,
+            urgent: false,
+        });
+        let clean = world.clean.as_ref().map(|report| Count {
+            value: report.surfaces.iter().map(|surface| surface.entries()).sum(),
+            urgent: false,
+        });
+        Self {
+            findings,
+            processes,
+            startup,
+            listeners,
+            changes,
+            packs,
+            clean,
+            // The quarantine is a list the window already holds; zero is a real answer.
+            actions: Some(Count {
+                value: world.quarantine.len(),
+                urgent: false,
+            }),
+        }
+    }
+
+    fn count_for(&self, view: View) -> Option<Count> {
+        match view {
+            View::Findings => self.findings,
+            View::Processes => self.processes,
+            View::Startup => self.startup,
+            View::Listeners => self.listeners,
+            View::Changes => self.changes,
+            View::Packs => self.packs,
+            View::Clean => self.clean,
+            View::Actions => self.actions,
+            View::Overview | View::Report | View::Settings => None,
+        }
+    }
+}
+
+/// Draw the small right-aligned count on a rail row.
+///
+/// The badge is painted rather than allocated as a widget, because the row itself is one
+/// allocation: a second one inside it would move the label to wherever egui placed the
+/// child, and the label's x is the rail's, not the row's.
+fn paint_count(ui: &egui::Ui, rect: egui::Rect, palette: theme::Palette, count: Count) {
+    let (foreground, fill) = if count.urgent {
+        (palette.warn, palette.warn_bg)
+    } else {
+        (palette.text_3, palette.surface_3)
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(count.value.to_string(), FontId::proportional(10.5), foreground);
+    let size = vec2(galley.size().x.max(10.0) + 12.0, galley.size().y + 3.0);
+    let badge = egui::Rect::from_min_size(
+        egui::pos2(rect.right() - 18.0 - size.x, rect.center().y - size.y / 2.0),
+        size,
+    );
+    ui.painter().rect_filled(badge, CornerRadius::same(9), fill);
+    ui.painter()
+        .galley(badge.min + vec2(6.0, 1.5), galley, foreground);
+}
+
 fn view_icon(view: View) -> icons::Icon {
     match view {
         View::Overview => icons::Icon::Overview,
@@ -1525,6 +1790,49 @@ mod tests {
 
         world.tray = TrayState::Unknown;
         assert!(!world.hide_on_close(false), "an unknown tray is not a tray");
+    }
+
+    #[test]
+    fn the_rail_groups_cover_every_page() {
+        // Eleven pages in two labelled groups, then Settings under the divider. A page
+        // added without a group would either repeat a label or disappear from the rail.
+        assert_eq!(View::ALL.len(), 11);
+        assert_eq!(View::ALL.last(), Some(&View::Settings));
+        let mut groups: Vec<&str> = Vec::new();
+        for view in View::ALL {
+            if view == View::Settings {
+                continue;
+            }
+            if groups.last().copied() != Some(view.group()) {
+                groups.push(view.group());
+            }
+        }
+        assert_eq!(groups, ["Security", "Cleaning"]);
+    }
+
+    #[test]
+    fn the_rail_fits_in_the_smallest_window() {
+        // Measured from the rail's own parts: two group labels, eleven rows, the divider
+        // and Settings, and the privacy foot. A page added to `View::ALL` pushes the sum
+        // past the window's minimum and fails here, rather than hiding under the foot.
+        let groups = View::ALL
+            .iter()
+            .filter(|view| **view != View::Settings)
+            .map(|view| view.group())
+            .collect::<std::collections::BTreeSet<_>>()
+            .len() as f32;
+        let rows = View::ALL.len() as f32;
+        let list = 10.0                     // air above the first group
+            + groups * 26.0                 // label, its air, and its gap
+            + rows * theme::RAIL_ROW
+            + (rows - 1.0) * 2.0            // the two-point gap between rows
+            + 14.0 + 1.0 + 6.0 + theme::RAIL_ROW // divider and Settings
+            + theme::RAIL_FOOT;
+        let rail_height = theme::WINDOW_MIN[1] - theme::TOP_BAR;
+        assert!(
+            list <= rail_height,
+            "the rail needs {list} points and the smallest window gives it {rail_height}"
+        );
     }
 
     #[test]

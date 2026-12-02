@@ -1,7 +1,9 @@
 //! The small vocabulary every view is built from: cards, badges, statistics and the
 //! empty state.
 
-use egui::{Color32, CornerRadius, FontId, Margin, RichText, Sense, Stroke, vec2};
+use egui::{
+    Color32, CornerRadius, FontId, Margin, RichText, Sense, Stroke, text::LayoutJob, text::TextFormat, vec2,
+};
 
 use crate::theme;
 
@@ -103,6 +105,24 @@ pub fn inventory(ui: &mut egui::Ui, items: &[(usize, &str)]) {
 /// A quiet line under a heading, or a fact about the last scan.
 pub fn caption(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(text).size(11.0).color(theme::muted(ui)));
+}
+
+/// An uppercase micro-label with the letter-spacing a group heading needs.
+///
+/// egui has no tracking on a plain label, so this lays the text out by hand. Without it an
+/// uppercase label at ten and a half points reads as a shout rather than as a label.
+pub fn micro_label(ui: &mut egui::Ui, text: &str, colour: Color32) {
+    let mut job = LayoutJob::single_section(
+        text.to_uppercase(),
+        TextFormat {
+            font_id: FontId::proportional(10.5),
+            color: colour,
+            extra_letter_spacing: 0.6,
+            ..Default::default()
+        },
+    );
+    job.wrap.max_width = f32::INFINITY;
+    ui.label(job);
 }
 
 /// A compact, selectable control for the row above a table.

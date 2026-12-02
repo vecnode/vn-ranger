@@ -39,6 +39,10 @@ pub enum View {
 
 impl View {
     /// Every view, in navigation order.
+    ///
+    /// The order is the rail's: three consecutive groups — Security, Cleaning and the
+    /// Settings row that closes the list. A view added to the end of this array without a
+    /// group is caught by `the_rail_groups_cover_every_page`.
     pub const ALL: [View; 11] = [
         View::Overview,
         View::Findings,
@@ -52,6 +56,24 @@ impl View {
         View::Report,
         View::Settings,
     ];
+
+    /// The rail group the view belongs to.
+    ///
+    /// Settings is a group of its own, but the rail draws it under a divider rather than
+    /// under a `SETTINGS` micro-label that would repeat the row's own name.
+    pub fn group(self) -> &'static str {
+        match self {
+            Self::Overview
+            | Self::Findings
+            | Self::Packs
+            | Self::Processes
+            | Self::Startup
+            | Self::Listeners
+            | Self::Changes => "Security",
+            Self::Clean | Self::Actions | Self::Report => "Cleaning",
+            Self::Settings => "Settings",
+        }
+    }
 
     /// The label shown in the rail.
     #[must_use]
