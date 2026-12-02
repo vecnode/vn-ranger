@@ -43,6 +43,12 @@ pub fn collect(_process_names: &std::collections::HashMap<u32, String>) -> crate
 }
 
 /// Put connections in the order a person reads them: by process, then by the other end.
+///
+/// The macOS collector is a named state rather than a reader, so nothing in the library
+/// calls this there; the test module does. `--all-targets` builds both, and a plain
+/// dead-code lint on the library target would fail the macOS check for a function the
+/// tests use.
+#[cfg(any(windows, all(unix, not(target_os = "macos")), test))]
 pub(crate) fn sort_and_cap(flows: &mut Vec<FlowFact>) -> bool {
     flows.sort_by(|a, b| {
         a.process

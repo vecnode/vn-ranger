@@ -15,12 +15,6 @@ mod worker;
 
 use std::path::{Path, PathBuf};
 
-/// The window's starting size.
-const STARTING_SIZE: [f32; 2] = [1180.0, 780.0];
-
-/// The smallest the window may be made before the layout stops reflowing.
-const MINIMUM_SIZE: [f32; 2] = [920.0, 600.0];
-
 /// The application's mark for the window: the crystal on the suite's ink tile.
 ///
 /// The tile, not the bare mark. It is what the interface draws beside the name and what
@@ -114,8 +108,8 @@ fn main() -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_title(format!("vn-ranger {}", env!("CARGO_PKG_VERSION")))
             .with_app_id("vn-ranger")
-            .with_inner_size(STARTING_SIZE)
-            .with_min_inner_size(MINIMUM_SIZE)
+            .with_inner_size(vnr_ui::theme::WINDOW_START)
+            .with_min_inner_size(vnr_ui::theme::WINDOW_MIN)
             .with_icon(egui::IconData {
                 rgba: ICON.to_vec(),
                 width: ICON_SIZE,

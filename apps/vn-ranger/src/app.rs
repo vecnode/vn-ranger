@@ -186,6 +186,10 @@ impl App {
         if let Some(dark) = settings.dark {
             ui.set_dark(dark);
         }
+        // The palette is in force before the first frame, so a dark window opens dark
+        // instead of flashing paper for one frame, and the first title-bar message carries
+        // the right theme.
+        ui.apply_theme(&cc.egui_ctx);
         if let Some(view) = settings.view.as_deref().and_then(vnr_ui::View::from_label) {
             ui.set_view(view);
         }

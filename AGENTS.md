@@ -5,8 +5,10 @@ machine, explains what is unusual, remembers a baseline, and — later, and care
 quarantines and cleans. It is written in **Rust only**: a native egui/eframe
 application, with **no Tauri, Electron, webview or JavaScript build step**.
 
-**Status:** v0.1.7 is code-complete and cut from `main`; its plan is
-[`docs/PLAN-0.1.7.md`](docs/PLAN-0.1.7.md), which superseded the M6 milestone in
+**Status:** v0.1.8 is the interface and distribution release this tree cuts: the grouped
+rail, the pinned light/dark theme, and the Windows-only gate and release with a source
+archive for macOS and Linux. It builds on v0.1.7, whose plan is
+[`docs/PLAN-0.1.7.md`](docs/PLAN-0.1.7.md) and which superseded the M6 milestone in
 `docs/PLAN.md` §9. [`docs/NEXT.md`](docs/NEXT.md) says, item by item, what is built with its
 tests and what is deliberately not in this release and why. The read-only inventory, the local
 hash signature engine, the one-shot administrator scan,
@@ -60,12 +62,13 @@ apps/
                          scheduler and tray, carries out actions, and the headless
                          report and soak modes
 xtask/                   cargo xtask ci | fmt-fix | lint | test | check | language | version
+scripts/                 run.bat and run.sh: build the release and open the window
 assets/
   logo/                  the mark, BRAND.md, MANIFEST.toml, contact sheet
   fonts/                 Inter and JetBrains Mono, OFL texts, type notes
   screenshots/           the picture the README uses
 packs/                   the first-party rule pack, signed like any other (from 0.1.6)
-docs/                    PLAN, PLAN-0.1.7, RELEASES, BENCHMARKS and RULES
+docs/                    PLAN, PLAN-0.1.7, UI, RELEASES, BENCHMARKS and RULES
 ```
 
 **Layering is a rule, not a suggestion.**
@@ -200,7 +203,7 @@ cargo run --release -- --sigma rule.yml       # import one Sigma rule as a pack 
 
 The first build is the slow one: egui, wgpu and winit are most of the tree. After that,
 `cargo xtask ci` is the loop. CI checks run in the `ci` profile: the same code with
-dependencies unoptimised and no incremental state, so the three-OS matrix spends its
+dependencies unoptimised and no incremental state, so the Windows runner spends its
 time on our code rather than on re-optimising wgpu. `cargo run` keeps the `dev`
 profile, because a debug build of egui feels broken to use.
 
@@ -232,12 +235,12 @@ capability report.
 
 ## 5. Platform rules
 
-CI builds on three platforms, and two of them will disagree with your machine. A push to
-`main` checks Linux only; a pull request, the Monday run and the release gate check all
-three. So a `#[cfg]` bug can live on `main` until the next Monday or until the cut, and
-the target check below is how you find it on the day you write it rather than the day you
-tag. An attribute on a **statement** deletes it on the other platforms, which can leave a
-binding unused, a variable unread or a branch unreachable:
+CI builds on Windows and type-checks Linux and macOS from that one runner. A push to
+`main` runs nothing; the pull request that brings a change to `main` runs the gate, and
+the release gate runs it again on the tagged commit. So a `#[cfg]` bug is caught by the
+cross-target clippy below, which is how you find it on the day you write it rather than
+the day you tag. An attribute on a **statement** deletes it on the other platforms, which
+can leave a binding unused, a variable unread or a branch unreachable:
 
 ```rust
 let mut out = vec![directory.join(command)];
@@ -259,8 +262,9 @@ Before pushing anything with a `#[cfg]` in it, hold the file to a target you are
 on:
 
 ```bash
-rustup target add x86_64-unknown-linux-gnu
+rustup target add x86_64-unknown-linux-gnu x86_64-apple-darwin
 cargo clippy --workspace --all-targets --target x86_64-unknown-linux-gnu -- -D warnings
+cargo clippy --workspace --all-targets --target x86_64-apple-darwin -- -D warnings
 ```
 
 That may stop in a dependency rather than in our code. It is still worth running: if it
@@ -352,7 +356,9 @@ the build resolves, which terms apply.
 Follow `docs/RELEASES.md`. The short version:
 
 - tag `vX.Y.Z`, release from the tag, non-draft;
-- `vn-ranger-<version>-<os>-<arch>.<ext>`, one top-level directory;
+- Windows x86_64 only: `vn-ranger-<version>-windows-x86_64.zip`, one top-level directory;
+- `vn-ranger-<version>-source.zip`, the tagged tree with `scripts/run.sh` and
+  `scripts/run.bat`, for macOS and Linux;
 - `SHA256SUMS.txt` generated after every build;
 - never replace an asset on a published tag.
 

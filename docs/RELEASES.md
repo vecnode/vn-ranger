@@ -1,7 +1,7 @@
 # Releases
 
-**Status:** v0.1.7 (*Inside*) is the release this tree cuts: `Cargo.toml` says 0.1.7 and
-`CHANGELOG.md` carries the dated entry. `main` is exactly the commit a release tag names.
+**Status:** v0.1.8 is the release this tree cuts: `Cargo.toml` says 0.1.8 and
+`CHANGELOG.md` carries the entry. `main` is exactly the commit a release tag names.
 The release workflow is [`.github/workflows/release.yml`](../.github/workflows/release.yml).
 **Audience:** whoever cuts a vn-ranger release, and the launcher that installs it.
 
@@ -16,13 +16,19 @@ the result.
 | Branch | Holds | Moves |
 |---|---|---|
 | `main` | **Exactly the last cut release.** Its tip is the commit the `vX.Y.Z` tag points at. | Only when a version is cut: `dev` is merged into it, the tag is placed on `main`, and nothing else lands there. |
-| `dev` | Every change in progress, however many waves it spans. | Every commit. This is where work happens and where `cargo xtask ci` has to be green. |
+| `dev` | Every change in progress, however many waves it spans. | Every commit. This is where work happens and where `cargo xtask ci` has to be green. It is pushed to `origin`, so it persists between sessions. |
 | Tags | The releases themselves. | Never moved, never re-pointed (`AGENTS.md` §9). |
 
 There is no per-release branch. A release is cut by merging `dev` into `main`, tagging that
 commit, and pushing both -- in that order, so the tag never names a commit `main` does not
 have. `main` is therefore always shippable and always *shipped*: a person who clones this
 repository and checks out `main` gets the last release, not a half-finished wave.
+
+The gate runs **once per change**, on the pull request from `dev` to `main`. A push to
+`dev` runs nothing; a push to `main` runs nothing either, because the merge does not change
+the tree. The release workflow calls the same gate through `workflow_call` on the tag, so
+the commit that is published is checked again before an asset is attached.
+
 ## 1. The contract in one table
 
 | Question | Ranger's answer |
@@ -31,15 +37,16 @@ repository and checks out `main` gets the last release, not a half-finished wave
 | Release title | `vn-ranger v<version>`, e.g. `vn-ranger v0.1.1` |
 | Release | A published, non-draft GitHub Release for the tag |
 | Asset stem | `vn-ranger` |
-| Asset names | `vn-ranger-<version>-<os>-<arch>.<ext>` |
-| `os` | `windows`, `macos`, `linux` |
-| `arch` | `x86_64`, `aarch64` |
-| `ext` | `zip` on Windows, `tar.gz` elsewhere |
-| Archive root | Exactly one directory: `vn-ranger-<version>/` |
-| Inside | `vn-ranger` (or `vn-ranger.exe`), `README.md`, `LICENSE`, `THIRD-PARTY-NOTICES.md` |
+| Asset names | `vn-ranger-<version>-windows-x86_64.zip` and `vn-ranger-<version>-source.zip` |
+| `os` | `windows`; the source archive is platform-neutral |
+| `arch` | `x86_64` |
+| `ext` | `zip` |
+| Archive root | Exactly one directory: `vn-ranger-<version>/`, in both archives |
+| Inside the binary archive | `vn-ranger.exe`, `README.md`, `LICENSE`, `THIRD-PARTY-NOTICES.md` |
+| Inside the source archive | The tagged tree, including `scripts/run.sh` and `scripts/run.bat` |
 | Checksums | `SHA256SUMS.txt`, generated after every build finishes |
 | Trigger | `on: push: tags: ['v*']` |
-| Pre-release | `vn-ranger v0.1.6-rc.1`, published with the pre-release flag, for the soak |
+| Pre-release | `vn-ranger v0.1.8-rc.1`, published with the pre-release flag, for the soak |
 | Update mechanism | vn-launcher. Ranger does not update itself. |
 
 The release title is the product and the version, and nothing else. What shipped is
@@ -50,9 +57,8 @@ not a step in the process.
 So a full set looks like:
 
 ```text
-vn-ranger-0.1.0-windows-x86_64.zip
-vn-ranger-0.1.0-linux-x86_64.tar.gz
-vn-ranger-0.1.0-macos-aarch64.tar.gz
+vn-ranger-0.1.8-windows-x86_64.zip
+vn-ranger-0.1.8-source.zip
 SHA256SUMS.txt
 ```
 
@@ -101,21 +107,37 @@ The release notes for it must say, in the same breath:
 - **macOS login items**, and a Linux tray that works with **no status-notifier host**,
   remain named gaps in `docs/PLAN.md` §7.
 
-## 2. The archive
+## 2. The archives
+
+The Windows binary archive:
 
 ```text
-vn-ranger-0.1.0/
-  vn-ranger.exe        (or vn-ranger on Unix)
+vn-ranger-0.1.8/
+  vn-ranger.exe
   README.md
   LICENSE
   THIRD-PARTY-NOTICES.md
 ```
 
+The source archive is the tagged tree, for macOS and Linux:
+
+```text
+vn-ranger-0.1.8/
+  Cargo.toml, Cargo.lock
+  crates/  apps/  xtask/  packs/  scripts/  docs/  assets/
+  README.md  LICENSE  THIRD-PARTY-NOTICES.md
+  scripts/run.sh   (executable)
+  scripts/run.bat
+```
+
+`scripts/run.sh` builds the release binary with cargo and starts it; `run.bat` does
+the same on Windows. Neither is an installer, and neither downloads anything.
+
 No absolute paths, no `..`, no symlinks that escape the root. The launcher rejects
 those entries, but a rejected archive is a failed install, not a security incident
 avoided quietly.
 
-**The archive is licensed AGPL-3.0-only, and the licence travels with it.** `LICENSE` is
+**Both archives are licensed AGPL-3.0-only, and the licence travels with them.** `LICENSE` is
 the licence, `THIRD-PARTY-NOTICES.md` is the attribution for the crates and typefaces
 inside the binary, and the release notes carry the written offer that section 6 of the
 licence asks for: *the Corresponding Source for this build is this repository at tag
@@ -127,7 +149,7 @@ would be no source to point at.
 `SHA256SUMS.txt` covers every other asset, in the format `sha256sum` produces:
 
 ```text
-a4a9447b09e37a417c0fb90e7c826c46801c6b32eaf49497b78bbf1842a6b990  vn-ranger-0.1.0-linux-x86_64.tar.gz
+a4a9447b09e37a417c0fb90e7c826c46801c6b32eaf49497b78bbf1842a6b990  vn-ranger-0.1.8-windows-x86_64.zip
 ```
 
 It is generated in a job that runs **after** every build uploads its archive. A
@@ -140,18 +162,19 @@ record-and-warn. Ranger publishes the first, so the first is what will be used.
 
 | Target | Runner | Notes |
 |---|---|---|
-| `x86_64-pc-windows-msvc` | `windows-latest` | Static CRT (`-C target-feature=+crt-static`) |
-| `x86_64-unknown-linux-gnu` | `ubuntu-22.04` | Oldest glibc we support; not `ubuntu-latest` |
-| `aarch64-apple-darwin` | `macos-latest` | Universal binary once both macOS targets build in one job |
-| `aarch64-unknown-linux-gnu` | cross or native | Added only when a runner and a test exist |
+| `x86_64-pc-windows-msvc` | `windows-latest` | The release build; static CRT (`-C target-feature=+crt-static`) |
+| `x86_64-unknown-linux-gnu` | Windows runner, clippy only | Type-checked, never released |
+| `x86_64-apple-darwin` | Windows runner, clippy only | Type-checked, never released |
 
 The workflow builds `-p vn-ranger` with `--locked`, so only the application is
-packaged and the dependency graph is the one in `Cargo.lock`. The checksum job runs
-after every build has uploaded, and re-downloads the assets rather than trusting the
-build directories.
+packaged and the dependency graph is the one in `Cargo.lock`. The source job archives
+the same tag with `git archive`, so the folder a macOS or Linux user builds is the
+tree the checksums cover. The checksum job runs after every build and the source job
+have uploaded, and re-downloads the assets rather than trusting the build directories.
 
-A platform that is not built publishes nothing for that platform. "There is no build
-for this system" is a useful answer; a Linux binary named `macos` is not.
+Windows is the only binary built. macOS and Linux build from the source archive with
+`scripts/run.sh`; "there is no binary for this system" is a useful answer, and the
+source folder is the door that answer points at.
 
 ## 5. Versioning
 
@@ -159,8 +182,10 @@ for this system" is a useful answer; a Linux binary named `macos` is not.
 - Patch releases fix defects; the `0.1.x` line also carries the interface polish and the
   watch, explain and act milestones. **v0.1.6 is one large release, not three:** act,
   resident and rule packs ship together, in five waves with one gate
-  (`docs/PLAN.md` §9). The `0.2.0` minor is distribution and signing; `v1.0.0` is the
-  audited release.
+  (`docs/PLAN.md` §9). **v0.1.8 is the interface and distribution release:** the grouped
+  rail, the pinned light/dark theme, the Windows-only gate and the source archive for
+  macOS and Linux. It adds no network call and no privilege. The `0.2.0` minor is
+  distribution and signing; `v1.0.0` is the audited release.
 - A release of this size is cut through release candidates. `v0.1.6-rc.N` carries the
   pre-release flag, and the 24-hour soak and the manual matrix run on that binary, not
   on a developer build. A candidate takes fixes, not features. The final tag comes from
@@ -179,7 +204,7 @@ and that is a different claim from a signed release: the pack signature says who
 rule file. It says nothing about who built the binary, and the release notes must not let
 the two blur.
 
-v0.2.0 targets:
+v0.2.0 targets, when those platforms return to the release matrix:
 
 - Windows: Authenticode, with a certificate the project owns.
 - macOS: Developer ID, hardened runtime, notarisation.
@@ -193,17 +218,20 @@ rule packs already use, so it is exercised for a release before it protects one.
 
 ## 7. Checklist before tagging
 
-- [ ] `cargo xtask ci` is green on all three runners. The release workflow calls that
-  same check as its gate, so a tag on a red commit publishes nothing: the matrix runs at
-  the cut rather than on every commit, which is why the cut is the one place it cannot be
-  skipped.
+- [ ] `cargo xtask ci` is green on the Windows runner, and the cross-target clippy
+  passes for Linux and macOS. The release workflow calls that same check as its gate,
+  so a tag on a red commit publishes nothing; the pull request to `main` is the other
+  place it runs, and the release gate is the second look at the tagged tree.
 - [ ] The version in `Cargo.toml` matches the tag.
 - [ ] `CHANGELOG.md` has the entry.
 - [ ] `README.md` and `docs/PLAN.md` still describe what the binary does.
-- [ ] The archive unpacks to exactly one directory and contains the binary.
-- [ ] `SHA256SUMS.txt` is generated after the last build.
-- [ ] A clean VM runs the archived binary, and install through vn-launcher is verified
-      as soon as the launcher's install path ships.
+- [ ] The binary archive unpacks to exactly one directory and contains the binary; the
+  source archive unpacks to one directory and contains `scripts/run.sh` and
+  `scripts/run.bat`.
+- [ ] `SHA256SUMS.txt` is generated after the last build and covers both archives.
+- [ ] A clean Windows VM runs the archived binary; a Linux or macOS machine builds and
+  runs the source archive with `scripts/run.sh`, and install through vn-launcher is
+  verified as soon as the launcher's install path ships.
 - [ ] No new dependency brings a network client (`cargo xtask ci` checks it).
 - [ ] The release notes name the known limitations, including the ones in this file, and
   the Corresponding Source for the build: this repository at the tag.

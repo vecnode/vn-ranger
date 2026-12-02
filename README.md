@@ -13,21 +13,36 @@
 [![Rust 1.95+](https://img.shields.io/badge/rust-1.95%2B-dea584.svg?logo=rust&logoColor=white)](#build)
 [![Edition 2024](https://img.shields.io/badge/edition-2024-dea584.svg)](#build)
 [![egui 0.37](https://img.shields.io/badge/UI-egui%200.37-8b5cf6.svg)](https://github.com/emilk/egui)
-[![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-4c8dff.svg)](docs/PLAN.md#7-platform-matrix)
+[![Platforms](https://img.shields.io/badge/release-Windows%20%C2%B7%20macOS%2FLinux%20from%20source-4c8dff.svg)](#install)
 [![Telemetry: none](https://img.shields.io/badge/telemetry-none-f26a21.svg)](docs/PLAN.md#13-privacy-and-data)
 
 </div>
 
+
+## Install
+
+**Windows 10/11, 64 bits.** Download `vn-ranger-<version>-windows-x86_64.zip` from the
+[releases](https://github.com/vecnode/vn-ranger/releases), check it against the
+`SHA256SUMS.txt` beside it, and run `vn-ranger.exe`. There is no installer and no
+administrator consent: the data folder is created on the first launch.
+
+**macOS and Linux.** Download `vn-ranger-<version>-source.zip`, unpack it, and run
+`./scripts/run.sh` (or `scripts\run.bat` on Windows). It builds the release binary with
+cargo, so Rust 1.95 or newer is the only prerequisite, and nothing is installed
+system-wide.
+
+The source archive is the tagged tree, not a second build: the folder a person compiles
+is the code the checksums cover.
 
 ## Build
 
 The workspace uses the same commands as vn-launcher:
 
 ```bash
-cargo run --release              # build and run the ranger
-cargo build --release            # build it without running it
+cargo run --release -p vn-ranger  # build and run the ranger
+cargo build --release -p vn-ranger # build it without running it
 
-cargo run --release -- --report report.json   # scan without a window
+cargo run --release -p vn-ranger -- --report report.json   # scan without a window
 
 cargo xtask ci                   # formatting, lints and tests — exactly what CI runs
 cargo xtask fmt-fix              # apply formatting
@@ -41,6 +56,7 @@ cargo xtask test                 # the test suite
 |---|---|
 | [docs/PLAN.md](docs/PLAN.md) | The research, the scope, the architecture and the roadmap |
 | [docs/PLAN-0.1.7.md](docs/PLAN-0.1.7.md) | The release: four new evidence domains, the feature catalogue, the waves and the size budget |
+| [docs/UI.md](docs/UI.md) | The window's own rules: the two palettes, the rail, type and the smallest window |
 | [docs/NEXT.md](docs/NEXT.md) | The work order, and what is deliberately not in this release |
 | [docs/BENCHMARKS.md](docs/BENCHMARKS.md) | What was measured, and what is still owed |
 | [docs/RELEASES.md](docs/RELEASES.md) | The release contract that makes ranger installable by vn-launcher |

@@ -1474,6 +1474,32 @@ impl Ui {
 
     pub(crate) fn settings(&mut self, ui: &mut egui::Ui, world: &crate::World, actions: &mut Vec<Action>) {
         widgets::card(ui, |ui| {
+            widgets::micro_label(ui, "Theme", theme::palette(ui.ctx()).text_3);
+            ui.add_space(8.0);
+            // One row per theme, so the name and the sentence stay together when the
+            // window is narrow: a chip at the end of a line and its description on the
+            // next reads as two settings, which is the one thing this page must not do.
+            for (dark, name, looks) in [
+                (false, "Light", "white background, dark text"),
+                (true, "Dark", "dark background, light text"),
+            ] {
+                ui.horizontal_wrapped(|ui| {
+                    if widgets::chip(ui, self.dark == dark, name).clicked() && self.dark != dark {
+                        actions.push(Action::SetDark(dark));
+                    }
+                    widgets::caption(ui, looks);
+                });
+                ui.add_space(4.0);
+            }
+            ui.add_space(2.0);
+            widgets::caption(
+                ui,
+                "Saved in settings.json in the data folder, and applied to the whole window. \
+                 It changes no number and leaves this machine.",
+            );
+        });
+        ui.add_space(10.0);
+        widgets::card(ui, |ui| {
             ui.label(RichText::new("Privacy").family(theme::semibold()));
             ui.add_space(4.0);
             ui.label(
@@ -1493,13 +1519,6 @@ impl Ui {
             widgets::path(ui, &world.data_dir.display().to_string());
             if ui.button("Open the data folder").clicked() {
                 actions.push(Action::OpenPath(world.data_dir.display().to_string()));
-            }
-        });
-        ui.add_space(10.0);
-        widgets::card(ui, |ui| {
-            ui.label(RichText::new("Appearance").family(theme::semibold()));
-            if ui.checkbox(&mut self.dark, "Dark theme").changed() {
-                actions.push(Action::SetDark(self.dark));
             }
         });
         ui.add_space(10.0);

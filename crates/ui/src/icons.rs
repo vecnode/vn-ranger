@@ -36,6 +36,8 @@ pub enum Icon {
     Export,
     /// An external link, for the project page.
     External,
+    /// A padlock, for the local-only footer line.
+    Lock,
 }
 
 /// Draw an icon inside `rect`.
@@ -148,6 +150,31 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 vec![point(0.60, 0.14), point(0.86, 0.14), point(0.86, 0.40)],
                 stroke,
             ));
+        }
+        Icon::Lock => {
+            painter.add(egui::Shape::line(
+                vec![
+                    point(0.34, 0.50),
+                    point(0.34, 0.34),
+                    point(0.38, 0.26),
+                    point(0.46, 0.21),
+                    point(0.54, 0.21),
+                    point(0.62, 0.26),
+                    point(0.66, 0.34),
+                    point(0.66, 0.50),
+                ],
+                stroke,
+            ));
+            painter.rect_filled(
+                egui::Rect::from_min_max(point(0.20, 0.48), point(0.80, 0.88)),
+                egui::CornerRadius::same(2),
+                color,
+            );
+            painter.circle_filled(point(0.50, 0.64), 0.05 * rect.width(), Color32::BLACK);
+            painter.line_segment(
+                [point(0.50, 0.64), point(0.50, 0.76)],
+                Stroke::new(1.6, Color32::BLACK),
+            );
         }
     }
 }

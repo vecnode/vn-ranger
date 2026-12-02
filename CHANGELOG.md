@@ -4,9 +4,50 @@ All notable changes to vn-ranger are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.8] - 2026-12-02
+
+The release that gives the window the rail the rest of the suite has, and takes the
+distribution down to the platform it actually ships.
+
+### Added
+
+- **The grouped rail.** The left bar is 248 points wide, filled with the top bar's
+  surface, and lists the pages in three parts — **Security** (Overview, Findings, Rule
+  packs, Processes, Startup, Listeners, Changes), **Cleaning** (Clean, Actions, Report)
+  and **Settings** under a divider. Rows are full-bleed, the selected one has a 3-point
+  ember bar, and the rows that measure something carry a count whose hover text says
+  what it counts.
+- **A pinned light/dark theme.** Settings offers **Light** and **Dark** as two named
+  choices with a description, the choice is stored in `settings.json`, and the palette
+  is applied before the first frame. `theme::Palette` is one token table for both modes,
+  and the contrast tests hold every text pair to 4.5:1 and the scroll bar to 3:1.
+- [`docs/UI.md`](docs/UI.md), the window's own rules: palettes, type, the rail and the
+  smallest window.
+- `scripts/run.bat` and `scripts/run.sh`: build the release binary and open the window
+  from a source folder.
 
 ### Changed
+
+- **CI runs on the pull request to `main` only, on Windows.** The Linux and macOS targets
+  are type-checked by clippy from the same runner; the three-OS matrix and the push to
+  `main` are gone. The release gate still calls the same workflow.
+- **The release is Windows x86_64 only**, as a folder zipped whole. The same release
+  carries `vn-ranger-<version>-source.zip`, the tagged tree with the two launchers, so
+  macOS and Linux build with cargo. `docs/RELEASES.md`, `docs/PLAN.md`, `README.md` and
+  `AGENTS.md` say so in the same commit.
+- The window opens at 1240 × 820 and cannot go below 980 × 700; the rail's fit is
+  measured by `the_rail_fits_in_the_smallest_window`.
+
+### Fixed
+
+- **The native title bar takes the palette.** On Windows the theme message that travels
+  with the first frame reaches the title and not the caption, so a dark window opened
+  with a white title on a white bar. `theme::refresh_window_theme` sends the palette
+  again on the first focused frame, and the timing is covered by tests.
+- The macOS cross-target clippy no longer fails on `sort_and_cap`, which only the Linux
+  and Windows readers call.
+
+### Licence and notices
 
 - **The licence is AGPL-3.0-only, not MIT.** [`LICENSE`](LICENSE) is now the verbatim GNU
   Affero General Public License version 3, and `Cargo.toml` says `license = "AGPL-3.0-only"`
