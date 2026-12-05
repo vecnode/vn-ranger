@@ -171,8 +171,8 @@ does not check the page.
   and package counts are the same 45 / 130) — a live scan is never byte-stable, which is why
   the fixture round-trip is the evidence.
 - **The headless dispatch still runs before any window:** `--report` wrote a snapshot,
-  `--diagnose` printed the folder and journal facts, `--sigma` imported a rule into a pack
-  beside it. `--soak` opened the window and appended its first sample
+  `--diagnose` printed the folder and journal facts, `--sigma` wrote a pack beside its
+  input (its one rule was skipped for naming no false positives, which is the importer's own rule). `--soak` opened the window and appended its first sample
   (`{"at_unix":…,"version":"0.1.9","polls":1,"events":0,"journal_writes":3}`).
   `--elevated-scan` was **not** exercised: it raises a UAC prompt, which this session cannot
   answer.
