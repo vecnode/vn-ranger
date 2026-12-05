@@ -36,7 +36,7 @@ code around it.
 
 ### Notes
 
-- `docs/PORT-NOTES.md` records the deletion table (about 5 700 lines), what stayed and why,
+- `docs/PORT-NOTES.md` records the deletion table (about 3 300 lines of duplicate foundation), what stayed and why,
   and the seven gaps found in the foundation: the kit's modal hard-codes a Portuguese close
   chip, `vn-platform::hash` is SHA-256 only while a ClamAV database names three algorithms,
   the platform watcher is a poll rather than an event stream, `vn_core::debounce` is one

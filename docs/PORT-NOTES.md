@@ -37,9 +37,11 @@ foundation's arithmetic.
 | `crates/core/src/schedule.rs` | 160 | 0 | `vn_core::schedule::{Interval, slept_through}` |
 | `crates/core/src/content/pattern.rs` | 618 | 0 | `vn_signature::pattern::{Pattern, Limits, Budget, Token}` |
 
-About **5 700 lines** of duplicate foundation are gone (2 602 whole files plus the
-reductions where an adapter survives). The views changed only where the widget vocabulary
-did; no page was rewritten.
+About **3 300 lines** of duplicate foundation are gone: 2 602 in files deleted whole, plus
+the reductions where a thin adapter survives. The port's whole diff is **4 551 lines removed
+and 1 718 added across 45 files** (`git diff --stat be9495f..HEAD`), and the additions are
+the new chrome half of `crates/ui/src/lib.rs`, `look.rs`, the adapters and these notes. The
+views changed only where the widget vocabulary did; no page was rewritten.
 
 `crates/ui/src/lib.rs` and `crates/core/src/lib.rs` keep the module names every page already
 imports:
