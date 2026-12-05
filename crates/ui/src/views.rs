@@ -1,12 +1,16 @@
 //! The six surfaces. Each one is a function of the [`World`] and the interface state,
 //! and returns nothing but the actions a person asked for.
 
-use egui::{Align, Color32, Layout, RichText, Sense};
+use egui::{Align, Layout, RichText, Sense};
 use egui_extras::{Column, TableBuilder};
-use vnr_core::time::{describe_age, format_utc};
 use vnr_core::{AutorunScope, ProcessFact, Snapshot};
+use vnr_core::{age, utc};
 
-use crate::{Action, ChangeFilter, FindingSort, ProcessFilter, SortKey, TrayState, Ui, View, theme, widgets};
+use crate::widgets::Tone;
+use crate::{
+    Action, ChangeFilter, FindingSort, ProcessFilter, SortKey, TrayState, Ui, View, fonts, icons, look,
+    widgets,
+};
 
 const PROCESS_FOOTER: f32 = 190.0;
 const STARTUP_FOOTER: f32 = 210.0;
@@ -26,8 +30,8 @@ impl Ui {
             );
             if ui
                 .add(
-                    egui::Button::new(RichText::new("Run the first scan").color(theme::ON_EMBER))
-                        .fill(theme::EMBER),
+                    egui::Button::new(RichText::new("Run the first scan").color(look::accent_fg(ui)))
+                        .fill(look::accent(ui)),
                 )
                 .clicked()
             {
@@ -44,7 +48,7 @@ impl Ui {
             ui,
             &format!(
                 "Scanned {} · took {} · {} collectors",
-                describe_age(world.now_unix, snapshot.taken_at_unix),
+                age(world.now_unix, snapshot.taken_at_unix),
                 describe_duration(snapshot.duration_ms),
                 snapshot.collectors.len()
             ),
@@ -59,7 +63,7 @@ impl Ui {
         if !world.changes.is_empty() {
             facts.push((world.changes.len(), "changes from the baseline"));
         }
-        widgets::inventory(ui, &facts);
+        inventory(ui, &facts);
         ui.add_space(10.0);
 
         let attention = world
@@ -75,9 +79,9 @@ impl Ui {
         let info = world.findings.len().saturating_sub(attention + notice);
         widgets::card(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Findings").family(theme::semibold()));
+                ui.label(RichText::new("Findings").family(fonts::semibold()));
                 if attention > 0 {
-                    widgets::badge(ui, "ATTENTION", theme::ATTENTION);
+                    widgets::badge(ui, "ATTENTION", Tone::Warn);
                 }
             });
             ui.add_space(4.0);
@@ -87,7 +91,7 @@ impl Ui {
                         "No rule fired on this scan. That is what ranger saw, not a verdict that the machine is clean.",
                     )
                     .size(11.0)
-                    .color(theme::muted(ui)),
+                    .color(look::muted(ui)),
                 );
             } else {
                 ui.label(
@@ -106,9 +110,9 @@ impl Ui {
 
         widgets::card(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Baseline").family(theme::semibold()));
+                ui.label(RichText::new("Baseline").family(fonts::semibold()));
                 if world.baseline.is_some() {
-                    widgets::badge(ui, "ACCEPTED", theme::OK);
+                    widgets::badge(ui, "ACCEPTED", Tone::Ok);
                 }
             });
             ui.add_space(4.0);
@@ -117,11 +121,11 @@ impl Ui {
                     ui.label(
                         RichText::new(format!(
                             "Accepted {} ago. {} difference(s) from it now.",
-                            describe_age(world.now_unix, baseline.taken_at_unix),
+                            age(world.now_unix, baseline.taken_at_unix),
                             world.changes.len()
                         ))
                         .size(11.0)
-                        .color(theme::muted(ui)),
+                        .color(look::muted(ui)),
                     );
                     if ui.button("Re-baseline this scan").clicked() {
                         actions.push(Action::AcceptBaseline);
@@ -133,7 +137,7 @@ impl Ui {
                             "No baseline yet. Accepting a scan records this machine as normal today, so a later scan can say what changed.",
                         )
                         .size(11.0)
-                        .color(theme::muted(ui)),
+                        .color(look::muted(ui)),
                     );
                     if world.snapshot().is_some() && ui.button("Accept this scan as the baseline").clicked() {
                         actions.push(Action::AcceptBaseline);
@@ -179,7 +183,7 @@ impl Ui {
                         world.suppressions.len()
                     ))
                     .size(11.0)
-                    .color(theme::muted(ui)),
+                    .color(look::muted(ui)),
                 );
             }
             return;
@@ -211,7 +215,12 @@ impl Ui {
                 }
             }
             ui.add_space(8.0);
-            widgets::filter_field(ui, &mut self.finding_query, "Filter by rule, subject or evidence");
+            widgets::search_field(
+                ui,
+                &mut self.finding_query,
+                "Filter by rule, subject or evidence",
+                230.0,
+            );
             if (self.finding_severity.is_some() || !self.finding_query.trim().is_empty())
                 && ui.button("Clear").clicked()
             {
@@ -258,7 +267,7 @@ impl Ui {
                 .then_with(|| a.rule_id.cmp(&b.rule_id)),
         });
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Sort").size(10.5).color(theme::muted(ui)));
+            ui.label(RichText::new("Sort").size(10.5).color(look::muted(ui)));
             for sort in FindingSort::ALL {
                 if widgets::chip(ui, self.finding_sort == sort, sort.label()).clicked() {
                     self.finding_sort = sort;
@@ -272,7 +281,7 @@ impl Ui {
                 world.findings.len()
             ))
             .size(10.5)
-            .color(theme::muted(ui)),
+            .color(look::muted(ui)),
         );
         ui.add_space(4.0);
 
@@ -318,7 +327,7 @@ impl Ui {
 
         // Controls stay above the table: sort and quick filters, then the count.
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Sort").size(10.5).color(theme::muted(ui)));
+            ui.label(RichText::new("Sort").size(10.5).color(look::muted(ui)));
             for key in SortKey::ALL {
                 let selected = self.process_sort == key;
                 let label = if selected {
@@ -340,14 +349,14 @@ impl Ui {
                 }
             }
             ui.add_space(10.0);
-            ui.label(RichText::new("Filter").size(10.5).color(theme::muted(ui)));
+            ui.label(RichText::new("Filter").size(10.5).color(look::muted(ui)));
             for filter in ProcessFilter::ALL {
                 if widgets::chip(ui, self.process_filter == filter, filter.label()).clicked() {
                     self.process_filter = filter;
                 }
             }
             ui.add_space(10.0);
-            ui.label(RichText::new("Group").size(10.5).color(theme::muted(ui)));
+            ui.label(RichText::new("Group").size(10.5).color(look::muted(ui)));
             egui::ComboBox::from_id_salt("process-group")
                 .selected_text(self.process_group.label())
                 .width(88.0)
@@ -441,7 +450,7 @@ impl Ui {
             .live
             .as_ref()
             .filter(|live| !live.items.is_empty())
-            .map(|live| describe_age(world.now_unix, live.at_unix));
+            .map(|live| age(world.now_unix, live.at_unix));
         let live_note = if live_age.is_some() { " · live" } else { "" };
         let groups = lines
             .iter()
@@ -461,7 +470,7 @@ impl Ui {
                 live_note
             ))
             .size(11.0)
-            .color(theme::muted(ui)),
+            .color(look::muted(ui)),
         );
         if let Some(age) = live_age {
             let _ = caption.on_hover_text(format!("Last poll {age}."));
@@ -470,7 +479,7 @@ impl Ui {
             ui.label(
                 RichText::new(format!("This poll could not read every process: {reason}"))
                     .size(11.0)
-                    .color(theme::ATTENTION),
+                    .color(look::warn(ui)),
             );
         }
         let selected = self
@@ -522,7 +531,7 @@ impl Ui {
                                     ui.label(
                                         RichText::new(format!("×{count}"))
                                             .size(11.0)
-                                            .color(theme::muted(ui)),
+                                            .color(look::muted(ui)),
                                     );
                                 });
                                 let mut row_clicked = response.clicked();
@@ -531,7 +540,7 @@ impl Ui {
                                     let label = egui::Label::new(
                                         RichText::new(format!("{triangle} {name}"))
                                             .size(11.5)
-                                            .family(theme::semibold()),
+                                            .family(fonts::semibold()),
                                     )
                                     .truncate();
                                     row_clicked |= ui.add(label).clicked();
@@ -543,7 +552,7 @@ impl Ui {
                                             egui::Label::new(
                                                 RichText::new(path.as_str())
                                                     .size(10.5)
-                                                    .color(theme::muted(ui)),
+                                                    .color(look::muted(ui)),
                                             )
                                             .truncate(),
                                         );
@@ -580,7 +589,7 @@ impl Ui {
                                         egui::Label::new(
                                             RichText::new(process.user.as_deref().unwrap_or("—"))
                                                 .size(11.5)
-                                                .color(theme::muted(ui)),
+                                                .color(look::muted(ui)),
                                         )
                                         .truncate(),
                                     );
@@ -590,10 +599,10 @@ impl Ui {
                                     ui.label(
                                         RichText::new(process.started_at_unix.map_or_else(
                                             || "—".to_owned(),
-                                            |then| describe_age(world.now_unix, then),
+                                            |then| age(world.now_unix, then),
                                         ))
                                         .size(11.5)
-                                        .color(theme::muted(ui)),
+                                        .color(look::muted(ui)),
                                     );
                                 });
                                 row_clicked |= response.clicked();
@@ -649,7 +658,7 @@ impl Ui {
             .collect();
 
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Scope").size(10.5).color(theme::muted(ui)));
+            ui.label(RichText::new("Scope").size(10.5).color(look::muted(ui)));
             for (label, value) in [
                 ("All", None),
                 ("User", Some(AutorunScope::User)),
@@ -709,7 +718,7 @@ impl Ui {
                 snapshot.autoruns.len()
             ))
             .size(11.0)
-            .color(theme::muted(ui)),
+            .color(look::muted(ui)),
         );
         let selected = self
             .selected_autorun
@@ -764,21 +773,21 @@ impl Ui {
                                     egui::Label::new(
                                         RichText::new(autorun.kind.label())
                                             .size(11.5)
-                                            .color(theme::muted(ui)),
+                                            .color(look::muted(ui)),
                                     )
                                     .truncate(),
                                 );
                             });
                             row_clicked |= response.clicked();
                             let (_, response) = row.col(|ui| {
-                                widgets::badge(ui, autorun.scope.label(), scope_color(autorun.scope));
+                                widgets::badge(ui, autorun.scope.label(), scope_tone(autorun.scope));
                             });
                             row_clicked |= response.clicked();
                             let (_, response) = row.col(|ui| {
                                 ui.label(
                                     RichText::new(if autorun.enabled { "yes" } else { "no" })
                                         .size(11.5)
-                                        .color(theme::muted(ui)),
+                                        .color(look::muted(ui)),
                                 );
                             });
                             row_clicked |= response.clicked();
@@ -865,7 +874,7 @@ impl Ui {
                      and times, and writes nothing.",
                 )
                 .size(11.5)
-                .color(theme::muted(ui)),
+                .color(look::muted(ui)),
             );
             ui.add_space(8.0);
             places_table(ui, None);
@@ -876,11 +885,11 @@ impl Ui {
                 "Measured {} place(s) in this dry run, {} across {} entries. Nothing was removed \
                  and nothing was recorded.",
                 report.surfaces.len(),
-                widgets::bytes(measured_totals(report).1),
+                vn_core::bytes::format_bytes(measured_totals(report).1),
                 measured_totals(report).2
             ))
             .size(11.5)
-            .color(theme::muted(ui)),
+            .color(look::muted(ui)),
         );
         ui.add_space(6.0);
         places_table(ui, Some(report));
@@ -889,7 +898,7 @@ impl Ui {
             ui.label(
                 RichText::new("The walk stopped before it finished.")
                     .size(11.0)
-                    .color(theme::ATTENTION),
+                    .color(look::warn(ui)),
             );
         }
     }
@@ -911,7 +920,7 @@ impl Ui {
         ui.label(
             RichText::new(format!("{} of {} sockets", rows.len(), snapshot.listeners.len()))
                 .size(11.0)
-                .color(theme::muted(ui)),
+                .color(look::muted(ui)),
         );
         let table_height = ui.available_height().max(140.0);
         let body_height = (table_height - TABLE_HEADER).max(80.0);
@@ -955,14 +964,14 @@ impl Ui {
                                 ui.label(
                                     RichText::new(listener.protocol.label())
                                         .size(11.5)
-                                        .family(theme::semibold()),
+                                        .family(fonts::semibold()),
                                 );
                             });
                             row_clicked |= response.clicked();
                             let (_, response) = row.col(|ui| {
                                 ui.horizontal(|ui| {
                                     if listener.public {
-                                        widgets::badge(ui, "PUBLIC", theme::ATTENTION);
+                                        widgets::badge(ui, "PUBLIC", Tone::Warn);
                                     }
                                     ui.add(
                                         egui::Label::new(
@@ -993,7 +1002,7 @@ impl Ui {
                                         listener.pid.map_or_else(|| "—".to_owned(), |pid| pid.to_string()),
                                     )
                                     .size(11.5)
-                                    .color(theme::muted(ui)),
+                                    .color(look::muted(ui)),
                                 );
                             });
                             row_clicked |= response.clicked();
@@ -1001,7 +1010,7 @@ impl Ui {
                                 ui.label(
                                     RichText::new(listener.state.as_str())
                                         .size(11.5)
-                                        .color(theme::muted(ui)),
+                                        .color(look::muted(ui)),
                                 );
                             });
                             row_clicked |= response.clicked();
@@ -1027,7 +1036,7 @@ impl Ui {
         let mut clear = false;
         let mut clear_timeline = false;
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Source").size(10.5).color(theme::muted(ui)));
+            ui.label(RichText::new("Source").size(10.5).color(look::muted(ui)));
             for filter in ChangeFilter::ALL {
                 if widgets::chip(ui, self.change_filter == filter, filter.label()).clicked() {
                     self.change_filter = filter;
@@ -1043,23 +1052,23 @@ impl Ui {
             .collect();
         widgets::card(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Since the baseline").family(theme::semibold()));
+                ui.label(RichText::new("Since the baseline").family(fonts::semibold()));
                 if world.baseline.is_some() {
-                    widgets::badge(ui, "ACCEPTED", theme::OK);
+                    widgets::badge(ui, "ACCEPTED", Tone::Ok);
                 }
             });
             ui.add_space(4.0);
             match &world.baseline {
                 None => {
                     if let Some(error) = &world.baseline_error {
-                        ui.label(RichText::new(error.as_str()).size(11.5).color(theme::ATTENTION));
+                        ui.label(RichText::new(error.as_str()).size(11.5).color(look::warn(ui)));
                     } else {
                         ui.label(
                             RichText::new(
                                 "No baseline yet. Accepting the current scan records this machine as normal today, so a later scan can say what changed. Ranger does not accept one on its own.",
                             )
                             .size(11.5)
-                            .color(theme::muted(ui)),
+                            .color(look::muted(ui)),
                         );
                     }
                     ui.add_space(6.0);
@@ -1069,12 +1078,12 @@ impl Ui {
                         ui.label(
                             RichText::new("Run a scan first; there is nothing to accept yet.")
                                 .size(11.0)
-                                .color(theme::muted(ui)),
+                                .color(look::muted(ui)),
                         );
                     }
                 }
                 Some(baseline) => {
-                    widgets::key_value(ui, "Accepted", &format_utc(baseline.taken_at_unix));
+                    look::key_value(ui, "Accepted", &utc(baseline.taken_at_unix));
                     ui.add_space(6.0);
                     if changes.is_empty() {
                         ui.label(
@@ -1084,7 +1093,7 @@ impl Ui {
                                 "No difference from the baseline in this source. Choose another source to see the rest."
                             })
                             .size(11.5)
-                            .color(theme::muted(ui)),
+                            .color(look::muted(ui)),
                         );
                     } else {
                         ui.label(
@@ -1103,7 +1112,7 @@ impl Ui {
                                     changes.len()
                                 ))
                                 .size(10.5)
-                                .color(theme::muted(ui)),
+                                .color(look::muted(ui)),
                             );
                         }
                     }
@@ -1124,8 +1133,8 @@ impl Ui {
             .collect();
         widgets::card(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("This session").family(theme::semibold()));
-                widgets::badge(ui, &format!("{} EVENT(S)", events.len()), theme::muted(ui));
+                ui.label(RichText::new("This session").family(fonts::semibold()));
+                widgets::badge(ui, &format!("{} EVENT(S)", events.len()), Tone::Na);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if !world.timeline.is_empty() && ui.button("Clear").clicked() {
                         clear_timeline = true;
@@ -1138,7 +1147,7 @@ impl Ui {
                     "The two-second process poll and the file watchers write here. The list is held in memory, so closing ranger clears it.",
                 )
                 .size(11.0)
-                .color(theme::muted(ui)),
+                .color(look::muted(ui)),
             );
             ui.add_space(6.0);
             if events.is_empty() {
@@ -1168,7 +1177,7 @@ impl Ui {
                     ui.label(
                         RichText::new(format!("Showing the newest {SHOWN} of {} events.", events.len()))
                             .size(10.5)
-                            .color(theme::muted(ui)),
+                            .color(look::muted(ui)),
                     );
                 }
             }
@@ -1191,14 +1200,14 @@ impl Ui {
             return;
         };
         widgets::card(ui, |ui| {
-            ui.label(RichText::new("Export").family(theme::semibold()));
+            ui.label(RichText::new("Export").family(fonts::semibold()));
             ui.add_space(4.0);
             ui.label(
                 RichText::new(
                     "JSON is the complete snapshot. Markdown is the same report a person can read.",
                 )
                 .size(11.5)
-                .color(theme::muted(ui)),
+                .color(look::muted(ui)),
             );
             ui.horizontal(|ui| {
                 if ui.button("Export JSON").clicked() {
@@ -1227,17 +1236,17 @@ impl Ui {
         });
         ui.add_space(10.0);
         widgets::card(ui, |ui| {
-            ui.label(RichText::new("This scan").family(theme::semibold()));
+            ui.label(RichText::new("This scan").family(fonts::semibold()));
             ui.add_space(4.0);
-            widgets::key_value(ui, "Generated", &format_utc(snapshot.taken_at_unix));
-            widgets::key_value(ui, "Duration", &format!("{} ms", snapshot.duration_ms));
-            widgets::key_value(ui, "Elevated", if snapshot.elevated { "yes" } else { "no" });
-            widgets::key_value(
+            look::key_value(ui, "Generated", &utc(snapshot.taken_at_unix));
+            look::key_value(ui, "Duration", &format!("{} ms", snapshot.duration_ms));
+            look::key_value(ui, "Elevated", if snapshot.elevated { "yes" } else { "no" });
+            look::key_value(
                 ui,
                 "Host",
                 &format!("{} {}", snapshot.host.os, snapshot.host.version),
             );
-            widgets::key_value(ui, "Data", &world.data_dir.display().to_string());
+            look::key_value(ui, "Data", &world.data_dir.display().to_string());
         });
     }
 
@@ -1247,18 +1256,18 @@ impl Ui {
         let packs = &world.packs;
         if let Some(error) = &packs.error {
             widgets::card(ui, |ui| {
-                ui.label(RichText::new("The last pack action failed").family(theme::semibold()));
+                ui.label(RichText::new("The last pack action failed").family(fonts::semibold()));
                 ui.add_space(4.0);
-                ui.label(RichText::new(error.as_str()).size(11.5).color(theme::ATTENTION));
+                ui.label(RichText::new(error.as_str()).size(11.5).color(look::warn(ui)));
             });
             ui.add_space(10.0);
         }
 
         widgets::card(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Loaded pack").family(theme::semibold()));
+                ui.label(RichText::new("Loaded pack").family(fonts::semibold()));
                 if packs.active.is_some() {
-                    widgets::badge(ui, "ACTIVE", theme::OK);
+                    widgets::badge(ui, "ACTIVE", Tone::Ok);
                 }
             });
             ui.add_space(4.0);
@@ -1267,23 +1276,24 @@ impl Ui {
                     ui.label(
                         RichText::new(format!("{} · {}", active.id, active.version))
                             .size(12.5)
-                            .family(theme::semibold()),
+                            .family(fonts::semibold()),
                     );
                     ui.label(
                         RichText::new(format!("{} · {} rules", active.title, active.rules))
                             .size(11.0)
-                            .color(theme::muted(ui)),
+                            .color(look::muted(ui)),
                     );
                     ui.add_space(2.0);
                     match &packs.signed_by {
                         Some(fingerprint) => {
-                            widgets::key_value(ui, "Signed by", fingerprint);
+                            look::key_value(ui, "Signed by", fingerprint);
                         }
                         None => {
-                            widgets::dot_line(
+                            widgets::icon_label(
                                 ui,
-                                theme::OK,
+                                icons::Icon::Check,
                                 "Built into ranger: the bytes travel with the build, not a file on disk.",
+                                Tone::Ok,
                             );
                         }
                     }
@@ -1310,7 +1320,7 @@ impl Ui {
                             "No pack is loaded, so only the built-in rules are running. That is what this data folder says, not an error: nothing was read on ranger's behalf while no record was active.",
                         )
                         .size(11.0)
-                        .color(theme::muted(ui)),
+                        .color(look::muted(ui)),
                     );
                     if ui.button("Load the pack built into ranger").clicked() {
                         actions.push(Action::ActivateEmbeddedPack);
@@ -1322,7 +1332,7 @@ impl Ui {
 
         widgets::card(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Packs in this folder").family(theme::semibold()));
+                ui.label(RichText::new("Packs in this folder").family(fonts::semibold()));
                 if ui.small_button("Read again").clicked() {
                     actions.push(Action::RefreshPacks);
                 }
@@ -1334,22 +1344,22 @@ impl Ui {
                         "No pack files were found. Ranger looked for *.json with a *.minisig beside it in the folder below.",
                     )
                     .size(11.0)
-                    .color(theme::muted(ui)),
+                    .color(look::muted(ui)),
                 );
             } else {
                 for pack in &packs.installed {
-                    widgets::border(ui, |ui| {
+                    look::row(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
                                 ui.label(
                                     RichText::new(format!("{} · {}", pack.id, pack.version))
                                         .size(11.5)
-                                        .family(theme::semibold()),
+                                        .family(fonts::semibold()),
                                 );
                                 ui.label(RichText::new(&pack.status).size(10.5).color(if pack.signed {
-                                    theme::OK
+                                    look::ok(ui)
                                 } else {
-                                    theme::muted(ui)
+                                    look::muted(ui)
                                 }));
                                 if !pack.path.is_empty() {
                                     widgets::path(ui, &pack.path);
@@ -1357,7 +1367,7 @@ impl Ui {
                             });
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if pack.active {
-                                    widgets::badge(ui, "ACTIVE", theme::OK);
+                                    widgets::badge(ui, "ACTIVE", Tone::Ok);
                                 } else if ui.button("Use this pack").clicked() {
                                     actions.push(Action::ActivatePack(pack.path.clone()));
                                 }
@@ -1370,7 +1380,7 @@ impl Ui {
             ui.label(
                 RichText::new("Packs are read from")
                     .size(10.5)
-                    .color(theme::muted(ui)),
+                    .color(look::muted(ui)),
             );
             widgets::path(ui, &packs.directory);
             ui.horizontal(|ui| {
@@ -1380,14 +1390,14 @@ impl Ui {
                 ui.label(
                     RichText::new("A pack is one .json file and its .minisig; never an archive.")
                         .size(10.5)
-                        .color(theme::muted(ui)),
+                        .color(look::muted(ui)),
                 );
             });
         });
         ui.add_space(10.0);
 
         widgets::card(ui, |ui| {
-            ui.label(RichText::new("Keys ranger trusts").family(theme::semibold()));
+            ui.label(RichText::new("Keys ranger trusts").family(fonts::semibold()));
             ui.add_space(4.0);
             if packs.keys.is_empty() {
                 ui.label(
@@ -1395,18 +1405,18 @@ impl Ui {
                         "No key is trusted, so an imported pack cannot be loaded yet. Ranger checked packs/keys.json and found no keys in it.",
                     )
                     .size(11.0)
-                    .color(theme::muted(ui)),
+                    .color(look::muted(ui)),
                 );
             } else {
                 for key in &packs.keys {
-                    widgets::border(ui, |ui| {
+                    look::row(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
                                 ui.label(
                                     RichText::new(&key.fingerprint)
                                         .size(11.5)
                                         .monospace()
-                                        .family(theme::semibold()),
+                                        .family(fonts::semibold()),
                                 );
                                 ui.label(
                                     RichText::new(format!(
@@ -1414,7 +1424,7 @@ impl Ui {
                                         key.added, key.packs
                                     ))
                                     .size(10.5)
-                                    .color(theme::muted(ui)),
+                                    .color(look::muted(ui)),
                                 );
                             });
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1427,13 +1437,13 @@ impl Ui {
                 }
             }
             ui.add_space(6.0);
-            ui.label(RichText::new("Trust a key").size(11.0).family(theme::semibold()));
+            ui.label(RichText::new("Trust a key").size(11.0).family(fonts::semibold()));
             ui.label(
                 RichText::new(
                     "Paste the author's minisign public key, type the fingerprint they gave you, and compare the two. A key trusted here signs every pack ranger will load with it.",
                 )
                 .size(10.5)
-                .color(theme::muted(ui)),
+                .color(look::muted(ui)),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut self.pack_public)
@@ -1466,41 +1476,17 @@ impl Ui {
                 ui.label(
                     RichText::new("The key is refused when the fingerprint does not match.")
                         .size(10.5)
-                        .color(theme::muted(ui)),
+                        .color(look::muted(ui)),
                 );
             });
         });
     }
 
     pub(crate) fn settings(&mut self, ui: &mut egui::Ui, world: &crate::World, actions: &mut Vec<Action>) {
+        // The theme switch is the shell's: the chrome's top bar carries it, and it persists
+        // the choice with the page. A second one here would be two controls for one setting.
         widgets::card(ui, |ui| {
-            widgets::micro_label(ui, "Theme", theme::palette(ui.ctx()).text_3);
-            ui.add_space(8.0);
-            // One row per theme, so the name and the sentence stay together when the
-            // window is narrow: a chip at the end of a line and its description on the
-            // next reads as two settings, which is the one thing this page must not do.
-            for (dark, name, looks) in [
-                (false, "Light", "white background, dark text"),
-                (true, "Dark", "dark background, light text"),
-            ] {
-                ui.horizontal_wrapped(|ui| {
-                    if widgets::chip(ui, self.dark == dark, name).clicked() && self.dark != dark {
-                        actions.push(Action::SetDark(dark));
-                    }
-                    widgets::caption(ui, looks);
-                });
-                ui.add_space(4.0);
-            }
-            ui.add_space(2.0);
-            widgets::caption(
-                ui,
-                "Saved in settings.json in the data folder, and applied to the whole window. \
-                 It changes no number and leaves this machine.",
-            );
-        });
-        ui.add_space(10.0);
-        widgets::card(ui, |ui| {
-            ui.label(RichText::new("Privacy").family(theme::semibold()));
+            ui.label(RichText::new("Privacy").family(fonts::semibold()));
             ui.add_space(4.0);
             ui.label(
                 RichText::new("No network. No telemetry. Everything ranger saw stays on this machine.")
@@ -1512,10 +1498,10 @@ impl Ui {
                     "Every count is a fact read from this machine, and none of it is sent anywhere. There is no update check, no account and no request of any kind: the only files ranger writes are the ones listed below, and the only folder it reads by name is its own.",
                 )
                 .size(11.0)
-                .color(theme::muted(ui)),
+                .color(look::muted(ui)),
             );
             ui.add_space(6.0);
-            ui.label(RichText::new("Data folder").size(10.5).color(theme::muted(ui)));
+            ui.label(RichText::new("Data folder").size(10.5).color(look::muted(ui)));
             widgets::path(ui, &world.data_dir.display().to_string());
             if ui.button("Open the data folder").clicked() {
                 actions.push(Action::OpenPath(world.data_dir.display().to_string()));
@@ -1523,7 +1509,7 @@ impl Ui {
         });
         ui.add_space(10.0);
         widgets::card(ui, |ui| {
-            ui.label(RichText::new("Watching").family(theme::semibold()));
+            ui.label(RichText::new("Watching").family(fonts::semibold()));
             ui.add_space(4.0);
             let mut poll = world.poll_enabled;
             if ui
@@ -1552,13 +1538,13 @@ impl Ui {
             ui.label(
                 RichText::new("These switches are kept in settings.json in the data folder.")
                     .size(10.5)
-                    .color(theme::muted(ui)),
+                    .color(look::muted(ui)),
             );
             ui.add_space(6.0);
             ui.label(
                 RichText::new("Extra watched folders")
                     .size(10.5)
-                    .color(theme::muted(ui)),
+                    .color(look::muted(ui)),
             );
             for root in &world.watch_extra {
                 ui.horizontal(|ui| {
@@ -1584,7 +1570,7 @@ impl Ui {
                 ui.label(
                     RichText::new(format!("The last process poll was incomplete: {reason}"))
                         .size(11.0)
-                        .color(theme::ATTENTION),
+                        .color(look::warn(ui)),
                 );
             }
             if world.watch.enabled {
@@ -1592,20 +1578,20 @@ impl Ui {
                     ui.label(
                         RichText::new(format!("The file watcher could not start: {error}"))
                             .size(11.0)
-                            .color(theme::ATTENTION),
+                            .color(look::warn(ui)),
                     );
                 } else if world.watch.roots.is_empty() {
                     ui.label(
                         RichText::new("The file watcher is starting.")
                             .size(11.0)
-                            .color(theme::muted(ui)),
+                            .color(look::muted(ui)),
                     );
                 } else {
                     ui.add_space(4.0);
                     ui.label(
                         RichText::new("Reading the top level of:")
                             .size(10.5)
-                            .color(theme::muted(ui)),
+                            .color(look::muted(ui)),
                     );
                     for root in &world.watch.roots {
                         widgets::path(ui, root);
@@ -1614,7 +1600,7 @@ impl Ui {
                         ui.label(
                             RichText::new(format!("Not watched — {skipped}"))
                                 .size(10.5)
-                                .color(theme::muted(ui)),
+                                .color(look::muted(ui)),
                         );
                     }
                 }
@@ -1624,18 +1610,18 @@ impl Ui {
         widgets::card(ui, |ui| {
             let content = &world.content;
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Reading file contents").family(theme::semibold()));
+                ui.label(RichText::new("Reading file contents").family(fonts::semibold()));
                 if content.available {
-                    widgets::badge(ui, "AVAILABLE", theme::OK);
+                    widgets::badge(ui, "AVAILABLE", Tone::Ok);
                 } else {
-                    widgets::badge(ui, "NOT IN THIS BUILD", theme::muted(ui));
+                    widgets::badge(ui, "NOT IN THIS BUILD", Tone::Na);
                 }
             });
             ui.add_space(4.0);
             ui.label(
                 RichText::new(content.sentence.as_str())
                     .size(11.0)
-                    .color(theme::muted(ui)),
+                    .color(look::muted(ui)),
             );
             ui.add_space(4.0);
             if !content.available {
@@ -1644,7 +1630,7 @@ impl Ui {
                         "Everything else ranger does reads names, paths and hashes. Reading bytes is a feature this build was not compiled with, so there is nothing here to turn on.",
                     )
                     .size(10.5)
-                    .color(theme::muted(ui)),
+                    .color(look::muted(ui)),
                 );
             } else {
                 ui.horizontal(|ui| {
@@ -1657,13 +1643,13 @@ impl Ui {
                     }
                     if content.running {
                         ui.spinner();
-                        ui.label(RichText::new("Reading…").size(11.0).color(theme::muted(ui)));
+                        ui.label(RichText::new("Reading…").size(11.0).color(look::muted(ui)));
                     }
                 });
                 if let Some(report) = &content.report {
                     ui.add_space(4.0);
                     if let Some(problem) = &report.problem {
-                        ui.label(RichText::new(problem.as_str()).size(11.0).color(theme::ATTENTION));
+                        ui.label(RichText::new(problem.as_str()).size(11.0).color(look::warn(ui)));
                     } else {
                         ui.label(
                             RichText::new(format!(
@@ -1675,7 +1661,7 @@ impl Ui {
                             .size(11.0),
                         );
                         for line in &report.hits {
-                            widgets::dot_line(ui, theme::ATTENTION, line);
+                            widgets::icon_label(ui, icons::Icon::Alert, line, Tone::Warn);
                         }
                     }
                 }
@@ -1685,14 +1671,14 @@ impl Ui {
         widgets::card(ui, |ui| {
             let deep = &world.deep;
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Deep check").family(theme::semibold()));
-                widgets::badge(ui, "READS BYTES", theme::ATTENTION);
+                ui.label(RichText::new("Deep check").family(fonts::semibold()));
+                widgets::badge(ui, "READS BYTES", Tone::Warn);
             });
             ui.add_space(4.0);
             ui.label(
                 RichText::new(deep.sentence.as_str())
                     .size(11.0)
-                    .color(theme::muted(ui)),
+                    .color(look::muted(ui)),
             );
             ui.add_space(4.0);
             ui.horizontal(|ui| {
@@ -1708,7 +1694,7 @@ impl Ui {
                             "Reading…"
                         })
                         .size(11.0)
-                        .color(theme::muted(ui)),
+                        .color(look::muted(ui)),
                     );
                 } else {
                     let button = ui.add(egui::Button::new("Run the deep check"));
@@ -1718,7 +1704,7 @@ impl Ui {
                     ui.label(
                         RichText::new("It never runs on its own, and it writes no journal line per file.")
                             .size(10.5)
-                            .color(theme::muted(ui)),
+                            .color(look::muted(ui)),
                     );
                 }
             });
@@ -1735,7 +1721,7 @@ impl Ui {
                         "{} {files} hashed, {} read, {} in {} ms; {matched}; {} could not be read.",
                         summary.files,
                         summary.read,
-                        widgets::bytes(summary.bytes),
+                        vn_core::bytes::format_bytes(summary.bytes),
                         summary.elapsed_ms,
                         summary.refused
                     ))
@@ -1747,14 +1733,14 @@ impl Ui {
                             "This check was stopped, so it says nothing about the files it had not reached.",
                         )
                         .size(10.5)
-                        .color(theme::ATTENTION),
+                        .color(look::warn(ui)),
                     );
                 }
                 if summary.truncated {
                     ui.label(
                         RichText::new("A limit stopped it: the folders hold more than one check reads. Nothing was skipped silently — the count is the limit.")
                             .size(10.5)
-                            .color(theme::ATTENTION),
+                            .color(look::warn(ui)),
                     );
                 }
                 if summary.signatures == 0 {
@@ -1763,7 +1749,7 @@ impl Ui {
                             "No .ndb body signatures were loaded, so this check looked for hashes only.",
                         )
                         .size(10.5)
-                        .color(theme::muted(ui)),
+                        .color(look::muted(ui)),
                     );
                 } else {
                     ui.label(
@@ -1772,25 +1758,31 @@ impl Ui {
                             summary.signatures, summary.signature_refusals
                         ))
                         .size(10.5)
-                        .color(theme::muted(ui)),
+                        .color(look::muted(ui)),
                     );
                 }
             }
             for note in &deep.notes {
-                widgets::dot_line(ui, theme::muted(ui), note);
+                widgets::icon_label(ui, icons::Icon::Dot, note, Tone::Na);
             }
         });
         ui.add_space(10.0);
         widgets::card(ui, |ui| {
-            ui.label(RichText::new("Elevation").family(theme::semibold()));
+            ui.label(RichText::new("Elevation").family(fonts::semibold()));
             ui.add_space(4.0);
             if world.elevated {
-                widgets::dot_line(ui, theme::OK, "This window is running with administrator rights.");
-            } else {
-                widgets::dot_line(
+                widgets::icon_label(
                     ui,
-                    theme::muted(ui),
+                    icons::Icon::Check,
+                    "This window is running with administrator rights.",
+                    Tone::Ok,
+                );
+            } else {
+                widgets::icon_label(
+                    ui,
+                    icons::Icon::Dot,
                     "This window is running as the signed-in user.",
+                    Tone::Na,
                 );
             }
             ui.label(
@@ -1798,12 +1790,12 @@ impl Ui {
                     "An administrator scan can read services, other users' startup items and sockets that a standard account cannot. Windows asks for consent; the elevated copy writes one report and exits. It does not stay open and it does not delete anything.",
                 )
                 .size(11.5)
-                .color(theme::muted(ui)),
+                .color(look::muted(ui)),
             );
             let response = ui.add_enabled(
                 world.can_elevate && !world.busy(),
-                egui::Button::new(RichText::new("Run an administrator scan").color(theme::ON_EMBER))
-                    .fill(theme::EMBER),
+                egui::Button::new(RichText::new("Run an administrator scan").color(look::accent_fg(ui)))
+                    .fill(look::accent(ui)),
             );
             if response.clicked() {
                 self.confirm_elevate = true;
@@ -1812,13 +1804,13 @@ impl Ui {
                 ui.label(
                     RichText::new("Administrator scans are not implemented on this platform yet.")
                         .size(11.0)
-                        .color(theme::muted(ui)),
+                        .color(look::muted(ui)),
                 );
             }
         });
         ui.add_space(10.0);
         widgets::card(ui, |ui| {
-            ui.label(RichText::new("Signatures").family(theme::semibold()));
+            ui.label(RichText::new("Signatures").family(fonts::semibold()));
             ui.add_space(4.0);
             let (loaded, algorithms) = world.snapshot().map_or((0, Vec::new()), |snapshot| {
                 (snapshot.signatures.loaded, snapshot.signatures.algorithms.clone())
@@ -1834,14 +1826,14 @@ impl Ui {
                     }
                 ))
                 .size(11.5)
-                .color(theme::muted(ui)),
+                .color(look::muted(ui)),
             );
             ui.label(
                 RichText::new(
                     "Drop ClamAV-format .hdb or .hsb files into the signatures folder. They are read locally; nothing is downloaded.",
                 )
                 .size(11.0)
-                .color(theme::muted(ui)),
+                .color(look::muted(ui)),
             );
             ui.horizontal(|ui| {
                 if ui.button("Self-test").clicked() {
@@ -1854,7 +1846,7 @@ impl Ui {
         });
         ui.add_space(10.0);
         widgets::card(ui, |ui| {
-            ui.label(RichText::new("Suppressions").family(theme::semibold()));
+            ui.label(RichText::new("Suppressions").family(fonts::semibold()));
             ui.add_space(4.0);
             ui.label(
                 RichText::new(format!("{} active suppression(s).", world.suppressions.len())).size(11.5),
@@ -1864,7 +1856,7 @@ impl Ui {
                     "A suppression covers one rule and one subject, carries a reason, and expires after 30 days. There is no ignore-everything switch.",
                 )
                 .size(10.5)
-                .color(theme::muted(ui)),
+                .color(look::muted(ui)),
             );
             if !world.suppressions.is_empty() && ui.button("Clear all suppressions").clicked() {
                 actions.push(Action::ClearSuppressions);
@@ -1877,7 +1869,7 @@ impl Ui {
                             egui::Label::new(
                                 RichText::new(format!("{} · {}", suppression.rule_id, suppression.subject))
                                     .size(10.5)
-                                    .color(theme::muted(ui)),
+                                    .color(look::muted(ui)),
                             )
                             .truncate(),
                         );
@@ -1892,10 +1884,10 @@ impl Ui {
                         RichText::new(format!(
                             "{} — until {}",
                             suppression.reason,
-                            format_utc(suppression.expires_unix)
+                            utc(suppression.expires_unix)
                         ))
                         .size(10.0)
-                        .color(theme::muted(ui)),
+                        .color(look::muted(ui)),
                     );
                     ui.add_space(4.0);
                 }
@@ -1903,7 +1895,7 @@ impl Ui {
         });
         ui.add_space(10.0);
         widgets::card(ui, |ui| {
-            ui.label(RichText::new("Residency").family(theme::semibold()));
+            ui.label(RichText::new("Residency").family(fonts::semibold()));
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 let (button, hint) = if world.paused {
@@ -1921,7 +1913,7 @@ impl Ui {
                     actions.push(Action::PauseScan);
                 }
                 ui.add(
-                    egui::Label::new(RichText::new(hint).size(10.5).color(theme::muted(ui)))
+                    egui::Label::new(RichText::new(hint).size(10.5).color(look::muted(ui)))
                         .wrap(),
                 );
             });
@@ -1929,7 +1921,7 @@ impl Ui {
             ui.label(
                 RichText::new(world.tray.sentence())
                     .size(10.5)
-                    .color(theme::muted(ui)),
+                    .color(look::muted(ui)),
             );
             ui.add_space(4.0);
             let has_tray = matches!(world.tray, TrayState::Present);
@@ -1954,7 +1946,7 @@ impl Ui {
                 ui.label(
                     RichText::new("With no tray there is nowhere to hide, so closing quits.")
                         .size(10.5)
-                        .color(theme::muted(ui)),
+                        .color(look::muted(ui)),
                 );
             }
             ui.add_space(6.0);
@@ -1980,7 +1972,7 @@ impl Ui {
             ui.label(
                 RichText::new(world.autostart.sentence())
                     .size(10.5)
-                    .color(theme::muted(ui)),
+                    .color(look::muted(ui)),
             );
             ui.add_space(6.0);
             let mut skip = world.skip_on_battery;
@@ -2000,36 +1992,37 @@ impl Ui {
         });
         ui.add_space(10.0);
         widgets::card(ui, |ui| {
-            ui.label(RichText::new("Privacy").family(theme::semibold()));
+            ui.label(RichText::new("Privacy").family(fonts::semibold()));
             ui.add_space(4.0);
-            widgets::dot_line(
+            widgets::icon_label(
                 ui,
-                theme::OK,
+                icons::Icon::Check,
                 "No network. No telemetry. No account. Everything ranger saw stays on this machine.",
+                Tone::Ok,
             );
-            widgets::key_value(ui, "Data folder", &world.data_dir.display().to_string());
-            widgets::key_value(ui, "Signatures", &world.signatures_dir.display().to_string());
+            look::key_value(ui, "Data folder", &world.data_dir.display().to_string());
+            look::key_value(ui, "Signatures", &world.signatures_dir.display().to_string());
             if ui.button("Open data folder").clicked() {
                 actions.push(Action::OpenDataDir);
             }
         });
         ui.add_space(10.0);
         widgets::card(ui, |ui| {
-            ui.label(RichText::new("About").family(theme::semibold()));
+            ui.label(RichText::new("About").family(fonts::semibold()));
             ui.label(
                 RichText::new(format!(
                     "vn-ranger {} · MIT · Rust and egui, no webview.",
                     world.version
                 ))
                 .size(11.5)
-                .color(theme::muted(ui)),
+                .color(look::muted(ui)),
             );
             ui.label(
                 RichText::new(
                     "Not an antivirus. It shows what runs, what persists and what changed, and it says what it cannot see.",
                 )
                 .size(11.0)
-                .color(theme::muted(ui)),
+                .color(look::muted(ui)),
             );
             if ui.button("Quit ranger").clicked() {
                 actions.push(Action::Quit);
@@ -2041,14 +2034,14 @@ impl Ui {
 fn signature_matches_card(ui: &mut egui::Ui, snapshot: &Snapshot) {
     widgets::card(ui, |ui| {
         ui.horizontal(|ui| {
-            widgets::badge(ui, "SIGNATURE MATCH", theme::BAD);
+            widgets::badge(ui, "SIGNATURE MATCH", Tone::Danger);
             ui.label(
                 RichText::new(format!(
                     "{} file(s) matched a local signature",
                     snapshot.signatures.matches.len()
                 ))
                 .size(12.5)
-                .family(theme::semibold()),
+                .family(fonts::semibold()),
             );
         });
         ui.add_space(4.0);
@@ -2059,7 +2052,7 @@ fn signature_matches_card(ui: &mut egui::Ui, snapshot: &Snapshot) {
             ui.label(
                 RichText::new(format!("and {} more", snapshot.signatures.matches.len() - 5))
                     .size(11.5)
-                    .color(theme::muted(ui)),
+                    .color(look::muted(ui)),
             );
         }
         ui.add_space(4.0);
@@ -2068,7 +2061,7 @@ fn signature_matches_card(ui: &mut egui::Ui, snapshot: &Snapshot) {
                 "A hash match is a fact about a file, not a diagnosis of the machine. Quarantine and removal arrive in v0.1.4.",
             )
             .size(11.0)
-            .color(theme::muted(ui)),
+            .color(look::muted(ui)),
         );
     });
 }
@@ -2076,8 +2069,8 @@ fn signature_matches_card(ui: &mut egui::Ui, snapshot: &Snapshot) {
 fn signature_card(ui: &mut egui::Ui, snapshot: &Snapshot, actions: &mut Vec<Action>) {
     widgets::card(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Local signature database").family(theme::semibold()));
-            widgets::badge(ui, &format!("{} LOADED", snapshot.signatures.loaded), theme::OK);
+            ui.label(RichText::new("Local signature database").family(fonts::semibold()));
+            widgets::badge(ui, &format!("{} LOADED", snapshot.signatures.loaded), Tone::Ok);
         });
         ui.label(
             RichText::new(if snapshot.signatures.algorithms.is_empty() {
@@ -2089,10 +2082,10 @@ fn signature_card(ui: &mut egui::Ui, snapshot: &Snapshot, actions: &mut Vec<Acti
                 )
             })
             .size(11.5)
-            .color(theme::muted(ui)),
+            .color(look::muted(ui)),
         );
         for note in snapshot.signatures.notes.iter().take(2) {
-            ui.label(RichText::new(note.as_str()).size(11.0).color(theme::muted(ui)));
+            ui.label(RichText::new(note.as_str()).size(11.0).color(look::muted(ui)));
         }
         ui.horizontal(|ui| {
             if ui.button("Self-test").clicked() {
@@ -2138,8 +2131,8 @@ fn places_table(ui: &mut egui::Ui, report: Option<&crate::world::CleanReport>) {
                 ui.label(
                     RichText::new(header)
                         .size(10.5)
-                        .color(theme::muted(ui))
-                        .family(theme::semibold()),
+                        .color(look::muted(ui))
+                        .family(fonts::semibold()),
                 );
             }
             ui.end_row();
@@ -2158,7 +2151,7 @@ fn places_table(ui: &mut egui::Ui, report: Option<&crate::world::CleanReport>) {
                         None => "not measured".to_owned(),
                     })
                     .size(11.0)
-                    .color(theme::muted(ui)),
+                    .color(look::muted(ui)),
                 );
                 ui.label(
                     RichText::new(match measured {
@@ -2170,7 +2163,7 @@ fn places_table(ui: &mut egui::Ui, report: Option<&crate::world::CleanReport>) {
                 );
                 ui.label(
                     RichText::new(match measured {
-                        Some(measured) => widgets::bytes(measured.bytes()),
+                        Some(measured) => vn_core::bytes::format_bytes(measured.bytes()),
                         None => "—".to_owned(),
                     })
                     .size(11.0)
@@ -2185,7 +2178,7 @@ fn places_table(ui: &mut egui::Ui, report: Option<&crate::world::CleanReport>) {
                         None => "—".to_owned(),
                     })
                     .size(10.5)
-                    .color(theme::muted(ui)),
+                    .color(look::muted(ui)),
                 );
                 ui.end_row();
             }
@@ -2194,14 +2187,14 @@ fn places_table(ui: &mut egui::Ui, report: Option<&crate::world::CleanReport>) {
 
 fn startup_preview(ui: &mut egui::Ui, snapshot: &Snapshot) {
     widgets::card(ui, |ui| {
-        ui.label(RichText::new("Startup items").family(theme::semibold()));
+        ui.label(RichText::new("Startup items").family(fonts::semibold()));
         ui.add_space(4.0);
         if snapshot.autoruns.is_empty() {
-            ui.label(RichText::new("None visible.").size(11.5).color(theme::muted(ui)));
+            ui.label(RichText::new("None visible.").size(11.5).color(look::muted(ui)));
         }
         for autorun in snapshot.autoruns.iter().take(6) {
             ui.horizontal(|ui| {
-                widgets::badge(ui, autorun.scope.label(), scope_color(autorun.scope));
+                widgets::badge(ui, autorun.scope.label(), scope_tone(autorun.scope));
                 ui.add(egui::Label::new(RichText::new(autorun.name.as_str()).size(11.5)).truncate());
             });
         }
@@ -2210,7 +2203,7 @@ fn startup_preview(ui: &mut egui::Ui, snapshot: &Snapshot) {
 
 fn listener_preview(ui: &mut egui::Ui, snapshot: &Snapshot) {
     widgets::card(ui, |ui| {
-        ui.label(RichText::new("Listening on all interfaces").family(theme::semibold()));
+        ui.label(RichText::new("Listening on all interfaces").family(fonts::semibold()));
         ui.add_space(4.0);
         let public: Vec<_> = snapshot
             .listeners
@@ -2221,12 +2214,12 @@ fn listener_preview(ui: &mut egui::Ui, snapshot: &Snapshot) {
             ui.label(
                 RichText::new("Nothing is bound to a public interface.")
                     .size(11.5)
-                    .color(theme::muted(ui)),
+                    .color(look::muted(ui)),
             );
         }
         for listener in public.iter().take(6) {
             ui.horizontal(|ui| {
-                widgets::badge(ui, listener.protocol.label(), theme::ATTENTION);
+                widgets::badge(ui, listener.protocol.label(), Tone::Warn);
                 ui.add(
                     egui::Label::new(
                         RichText::new(format!(
@@ -2247,11 +2240,11 @@ fn listener_preview(ui: &mut egui::Ui, snapshot: &Snapshot) {
 
 fn collectors_card(ui: &mut egui::Ui, snapshot: &Snapshot) {
     widgets::card(ui, |ui| {
-        ui.label(RichText::new("What was checked").family(theme::semibold()));
+        ui.label(RichText::new("What was checked").family(fonts::semibold()));
         ui.add_space(4.0);
         for status in &snapshot.collectors {
             ui.horizontal(|ui| {
-                widgets::health(ui, status.state);
+                health(ui, status.state);
                 ui.add_sized(
                     [180.0, 18.0],
                     egui::Label::new(RichText::new(status.label.as_str()).size(11.5)),
@@ -2259,11 +2252,11 @@ fn collectors_card(ui: &mut egui::Ui, snapshot: &Snapshot) {
                 ui.label(
                     RichText::new(status.items.to_string())
                         .size(11.0)
-                        .color(theme::muted(ui)),
+                        .color(look::muted(ui)),
                 );
             });
             if let Some(reason) = &status.reason {
-                ui.label(RichText::new(reason.as_str()).size(11.0).color(theme::muted(ui)));
+                ui.label(RichText::new(reason.as_str()).size(11.0).color(look::muted(ui)));
             }
         }
     });
@@ -2272,8 +2265,8 @@ fn collectors_card(ui: &mut egui::Ui, snapshot: &Snapshot) {
 fn detail_footer(ui: &mut egui::Ui, height: f32, add: impl FnOnce(&mut egui::Ui)) {
     let inner_height = (height - 28.0).max(80.0);
     egui::Frame::new()
-        .fill(theme::surface(ui))
-        .stroke(egui::Stroke::new(1.0, theme::border(ui)))
+        .fill(look::surface(ui))
+        .stroke(egui::Stroke::new(1.0, look::border(ui)))
         .corner_radius(egui::CornerRadius::same(10))
         .inner_margin(egui::Margin::same(14))
         .show(ui, |ui| {
@@ -2295,28 +2288,28 @@ fn process_detail_body(ui: &mut egui::Ui, process: &ProcessFact, now: u64) {
         ui.label(
             RichText::new(process.name.as_str())
                 .size(14.0)
-                .family(theme::semibold()),
+                .family(fonts::semibold()),
         );
-        widgets::badge(ui, &format!("PID {}", process.pid), theme::EMBER);
+        widgets::badge(ui, &format!("PID {}", process.pid), Tone::Accent);
     });
     ui.add_space(4.0);
-    widgets::key_value(ui, "Path", process.exe.as_deref().unwrap_or("not visible"));
-    widgets::key_value(ui, "Command", process.command.as_deref().unwrap_or("not visible"));
+    look::key_value(ui, "Path", process.exe.as_deref().unwrap_or("not visible"));
+    look::key_value(ui, "Command", process.command.as_deref().unwrap_or("not visible"));
     ui.columns(3, |columns| {
-        widgets::key_value(&mut columns[0], "User", process.user.as_deref().unwrap_or("—"));
-        widgets::key_value(
+        look::key_value(&mut columns[0], "User", process.user.as_deref().unwrap_or("—"));
+        look::key_value(
             &mut columns[1],
             "Parent",
             &process
                 .parent
                 .map_or_else(|| "—".to_owned(), |pid| pid.to_string()),
         );
-        widgets::key_value(
+        look::key_value(
             &mut columns[2],
             "Started",
             &process
                 .started_at_unix
-                .map_or_else(|| "—".to_owned(), |then| describe_age(now, then)),
+                .map_or_else(|| "—".to_owned(), |then| age(now, then)),
         );
     });
     if let Some(path) = &process.exe
@@ -2338,30 +2331,30 @@ fn startup_detail_body(
         ui.label(
             RichText::new(autorun.name.as_str())
                 .size(14.0)
-                .family(theme::semibold()),
+                .family(fonts::semibold()),
         );
-        widgets::badge(ui, autorun.kind.label(), theme::EMBER);
+        widgets::badge(ui, autorun.kind.label(), Tone::Accent);
         if snapshot
             .signatures
             .matches
             .iter()
             .any(|hit| hit.subject == autorun.id)
         {
-            widgets::badge(ui, "SIGNATURE MATCH", theme::BAD);
+            widgets::badge(ui, "SIGNATURE MATCH", Tone::Danger);
         }
     });
     ui.add_space(4.0);
     ui.columns(2, |columns| {
-        widgets::key_value(&mut columns[0], "Location", &autorun.location);
-        widgets::key_value(
+        look::key_value(&mut columns[0], "Location", &autorun.location);
+        look::key_value(
             &mut columns[1],
             "Path",
             autorun.exe.as_deref().unwrap_or("not resolved"),
         );
     });
     ui.columns(2, |columns| {
-        widgets::key_value(&mut columns[0], "Command", &autorun.command);
-        widgets::key_value(
+        look::key_value(&mut columns[0], "Command", &autorun.command);
+        look::key_value(
             &mut columns[1],
             "SHA-256",
             autorun.sha256.as_deref().unwrap_or("not hashed"),
@@ -2394,7 +2387,7 @@ fn startup_detail_body(
         ui.label(
             RichText::new("There is no resolved path to quarantine for this entry.")
                 .size(11.0)
-                .color(theme::muted(ui)),
+                .color(look::muted(ui)),
         );
     }
     ui.horizontal(|ui| {
@@ -2408,10 +2401,10 @@ fn startup_detail_body(
         }
         match surface.refusal() {
             None => {
-                ui.label(RichText::new(surface.label()).size(10.5).color(theme::muted(ui)));
+                ui.label(RichText::new(surface.label()).size(10.5).color(look::muted(ui)));
             }
             Some(refusal) => {
-                ui.label(RichText::new(refusal.label()).size(10.5).color(theme::ATTENTION))
+                ui.label(RichText::new(refusal.label()).size(10.5).color(look::warn(ui)))
                     .on_hover_text(refusal.sentence());
             }
         }
@@ -2420,46 +2413,46 @@ fn startup_detail_body(
 
 fn finding_card(ui: &mut egui::Ui, finding: &vnr_core::Finding) -> bool {
     let mut suppress = false;
-    let colour = match finding.severity {
-        vnr_core::Severity::Attention => theme::ATTENTION,
-        vnr_core::Severity::Notice => theme::EMBER,
-        vnr_core::Severity::Info => theme::muted(ui),
+    let tone = match finding.severity {
+        vnr_core::Severity::Attention => Tone::Warn,
+        vnr_core::Severity::Notice => Tone::Accent,
+        vnr_core::Severity::Info => Tone::Na,
     };
     widgets::card(ui, |ui| {
         ui.horizontal(|ui| {
-            widgets::badge(ui, finding.severity.label(), colour);
-            ui.label(RichText::new(&finding.title).size(12.5).family(theme::semibold()));
+            widgets::badge(ui, finding.severity.label(), tone);
+            ui.label(RichText::new(&finding.title).size(12.5).family(fonts::semibold()));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("Suppress…").clicked() {
                     suppress = true;
                 }
-                widgets::badge(ui, finding.confidence.label(), theme::muted(ui));
+                widgets::badge(ui, finding.confidence.label(), Tone::Na);
             });
         });
         ui.add_space(2.0);
         ui.label(
             RichText::new(finding.subject_label.as_str())
                 .size(10.5)
-                .color(theme::muted(ui)),
+                .color(look::muted(ui)),
         );
         ui.add_space(6.0);
         for line in &finding.evidence {
-            widgets::dot_line(ui, theme::muted(ui), line);
+            widgets::icon_label(ui, icons::Icon::Dot, line, Tone::Na);
         }
         ui.add_space(6.0);
-        ui.label(RichText::new("Why").size(10.0).color(theme::muted(ui)));
+        ui.label(RichText::new("Why").size(10.0).color(look::muted(ui)));
         ui.add(egui::Label::new(RichText::new(&finding.why).size(11.5)).wrap());
         ui.add_space(4.0);
-        ui.label(RichText::new("Likely benign").size(10.0).color(theme::OK));
-        ui.add(egui::Label::new(RichText::new(&finding.benign).size(11.0).color(theme::muted(ui))).wrap());
+        ui.label(RichText::new("Likely benign").size(10.0).color(look::ok(ui)));
+        ui.add(egui::Label::new(RichText::new(&finding.benign).size(11.0).color(look::muted(ui))).wrap());
         ui.add_space(4.0);
-        ui.label(RichText::new("What to do").size(10.0).color(theme::muted(ui)));
+        ui.label(RichText::new("What to do").size(10.0).color(look::muted(ui)));
         ui.add(egui::Label::new(RichText::new(&finding.remediation).size(11.0)).wrap());
         ui.add_space(4.0);
         ui.label(
             RichText::new(format!("{} · {}", finding.rule_id, finding.subject))
                 .size(9.5)
-                .color(theme::muted(ui)),
+                .color(look::muted(ui)),
         );
     });
     suppress
@@ -2467,12 +2460,12 @@ fn finding_card(ui: &mut egui::Ui, finding: &vnr_core::Finding) -> bool {
 
 fn change_row(ui: &mut egui::Ui, change: &vnr_core::Change) {
     ui.horizontal_wrapped(|ui| {
-        widgets::badge(ui, change.kind.label(), theme::muted(ui));
+        widgets::badge(ui, change.kind.label(), Tone::Na);
         ui.add(
             egui::Label::new(
                 RichText::new(change.subject.as_str())
                     .size(11.5)
-                    .family(theme::semibold()),
+                    .family(fonts::semibold()),
             )
             .wrap(),
         );
@@ -2480,7 +2473,7 @@ fn change_row(ui: &mut egui::Ui, change: &vnr_core::Change) {
             egui::Label::new(
                 RichText::new(format!("{} · {}", change.detail, change.source))
                     .size(10.5)
-                    .color(theme::muted(ui)),
+                    .color(look::muted(ui)),
             )
             .wrap(),
         );
@@ -2490,17 +2483,17 @@ fn change_row(ui: &mut egui::Ui, change: &vnr_core::Change) {
 fn event_row(ui: &mut egui::Ui, event: &vnr_core::TimelineEvent) {
     ui.horizontal_wrapped(|ui| {
         ui.label(
-            RichText::new(format_utc(event.at_unix))
+            RichText::new(utc(event.at_unix))
                 .size(10.5)
                 .monospace()
-                .color(theme::muted(ui)),
+                .color(look::muted(ui)),
         );
-        widgets::badge(ui, event.kind.label(), theme::muted(ui));
+        widgets::badge(ui, event.kind.label(), Tone::Na);
         ui.add(
             egui::Label::new(
                 RichText::new(event.subject.as_str())
                     .size(11.5)
-                    .family(theme::semibold()),
+                    .family(fonts::semibold()),
             )
             .wrap(),
         );
@@ -2508,7 +2501,7 @@ fn event_row(ui: &mut egui::Ui, event: &vnr_core::TimelineEvent) {
             egui::Label::new(
                 RichText::new(event.detail.as_str())
                     .size(10.5)
-                    .color(theme::muted(ui)),
+                    .color(look::muted(ui)),
             )
             .wrap(),
         );
@@ -2533,15 +2526,15 @@ fn table_header(ui: &mut egui::Ui, text: &str) {
     ui.label(
         RichText::new(text)
             .size(10.0)
-            .family(theme::semibold())
-            .color(theme::muted(ui)),
+            .family(fonts::semibold())
+            .color(look::muted(ui)),
     );
 }
 
-fn scope_color(scope: AutorunScope) -> Color32 {
+fn scope_tone(scope: AutorunScope) -> Tone {
     match scope {
-        AutorunScope::User => theme::EMBER,
-        AutorunScope::System => theme::ATTENTION,
+        AutorunScope::User => Tone::Accent,
+        AutorunScope::System => Tone::Warn,
     }
 }
 
@@ -2733,6 +2726,38 @@ fn filter_listener(listener: &vnr_core::ListenerFact, needle: &str) -> bool {
             .as_deref()
             .is_some_and(|process| process.to_lowercase().contains(needle))
         || listener.port.to_string().contains(needle)
+}
+
+/// A health badge for a collector state.
+fn health(ui: &mut egui::Ui, state: vnr_core::CollectorState) {
+    let tone = match state {
+        vnr_core::CollectorState::Ok => Tone::Ok,
+        vnr_core::CollectorState::Partial => Tone::Warn,
+        vnr_core::CollectorState::Unavailable => Tone::Na,
+    };
+    widgets::badge(ui, state.label(), tone);
+}
+
+/// The counts an inspector opens with: one row, the number first and its label after.
+///
+/// A row rather than four cards. Four boxes of equal size made the overview read as a
+/// dashboard, where the eye compares boxes instead of reading the machine; a row of small
+/// figures reads as the top line of an inventory, which is what it is.
+fn inventory(ui: &mut egui::Ui, items: &[(usize, &str)]) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        for (index, (value, label)) in items.iter().enumerate() {
+            if index > 0 {
+                ui.label(RichText::new("·").size(11.0).color(look::muted(ui)));
+            }
+            ui.label(
+                RichText::new(value.to_string())
+                    .size(12.5)
+                    .family(fonts::semibold()),
+            );
+            ui.label(RichText::new(*label).size(11.0).color(look::muted(ui)));
+        }
+    });
 }
 
 #[cfg(test)]

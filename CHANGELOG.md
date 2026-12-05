@@ -4,6 +4,46 @@ All notable changes to vn-ranger are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.9] - 2026-12-05
+
+The release that puts the window, the machine's folders and the signatures on the shared
+foundation, `vn-core` v0.3.0. Nothing ranger detects changed; what changed is who owns the
+code around it.
+
+### Changed
+
+- **The window is the suite's.** The top bar, the grouped rail, the page header, the notice
+  and the light/dark switch are `vn_shell::chrome::Chrome`; the palette, the widgets, the
+  icons and the typefaces are `vn_ui`. `Scan now`, the `Size` menu, the poll lamp, `Cancel`,
+  the `ADMIN` badge and the project button live in the top bar's status slot. The eleven
+  pages are unchanged.
+- **The machine is `vn-platform`'s.** The data-folder policy (override, probe, fallback
+  note), the one-window lock and its wake/stop files, the battery reading, the atomic file
+  replace and the three autostart mechanisms are the foundation's. The data folder moves to
+  `%APPDATA%\vn-ranger` on Windows, `~/Library/Application Support/vn-ranger` on macOS and
+  `$XDG_DATA_HOME/vn-ranger` on Linux; `VN_RANGER_DATA_DIR` still moves it.
+- **The vocabulary is `vn-core`'s:** time and ages, the jittered scan interval, the
+  "the machine slept" rule. The hex pattern engine is `vn-signature`'s; the executable
+  header is `vn-binary`'s.
+- Byte counts print in `KiB`/`MiB`/`GiB`, and timestamps print as ISO-8601.
+- **Autostart writes the foundation's entry** (`vn-ranger.cmd` / `.plist` / `.desktop`). An
+  entry written by 0.1.8 reads as absent and is turned off once in the old build.
+
+### Removed
+
+- **The Settings theme card.** The chrome's top bar carries the switch; two controls for one
+  setting was one too many.
+
+### Notes
+
+- `docs/PORT-NOTES.md` records the deletion table (about 3 300 lines of duplicate foundation), what stayed and why,
+  and the seven gaps found in the foundation: the kit's modal hard-codes a Portuguese close
+  chip, `vn-platform::hash` is SHA-256 only while a ClamAV database names three algorithms,
+  the platform watcher is a poll rather than an event stream, `vn_core::debounce` is one
+  quiet period rather than one per path, `vn-signature`'s `.ndb` cannot express `EP+n` or
+  functionality levels, `vn-binary` does not report the Authenticode blob, and the chrome has
+  no setter for the screen.
+
 ## [0.1.8] - 2026-12-02
 
 The release that gives the window the rail the rest of the suite has, and takes the

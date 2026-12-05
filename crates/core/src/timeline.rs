@@ -70,7 +70,7 @@ impl TimelineEvent {
     pub fn to_csv_row(&self) -> String {
         [
             self.at_unix.to_string(),
-            crate::time::format_utc(self.at_unix),
+            crate::utc(self.at_unix),
             self.kind.label().to_owned(),
             quote(&self.subject),
             quote(&self.detail),

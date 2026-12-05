@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "apps/*", "xtask"]
 
 [workspace.package]
-version = "0.1.8"
+version = "0.1.9"
 edition = "2024"
 license = "AGPL-3.0-only"
 rust-version = "1.95"
@@ -33,6 +33,19 @@ semicolon_if_nothing_returned = "warn"
 vnr-core = { path = "crates/core" }
 vnr-native = { path = "crates/native" }
 vnr-ui = { path = "crates/ui" }
+
+# The shared foundation, pinned by tag. `vn-net` is deliberately absent: ranger makes no
+# network request of any kind, and a dependency that is only *disabled* still appears in
+# `Cargo.lock`, where the audits read the graph. `vn-signature` and `vn-binary` are the two
+# pieces of the same tag that the native crate needs for its content engine and its header
+# reader.
+vn-core = { git = "https://github.com/vecnode/vn-core", tag = "v0.3.0", package = "vn-core" }
+vn-platform = { git = "https://github.com/vecnode/vn-core", tag = "v0.3.0", package = "vn-platform" }
+vn-ui = { git = "https://github.com/vecnode/vn-core", tag = "v0.3.0", package = "vn-ui" }
+vn-shell = { git = "https://github.com/vecnode/vn-core", tag = "v0.3.0", package = "vn-shell" }
+vn-sys = { git = "https://github.com/vecnode/vn-core", tag = "v0.3.0", package = "vn-sys" }
+vn-signature = { git = "https://github.com/vecnode/vn-core", tag = "v0.3.0", package = "vn-signature" }
+vn-binary = { git = "https://github.com/vecnode/vn-core", tag = "v0.3.0", package = "vn-binary" }
 
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.152"

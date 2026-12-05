@@ -1,6 +1,5 @@
 //! Reading and writing ranger's own files, atomically.
 
-use std::io::Write;
 use std::path::Path;
 
 use vnr_core::{Snapshot, Suppression};
@@ -168,38 +167,12 @@ pub fn write_json(snapshot: &Snapshot, path: &Path) -> std::io::Result<()> {
 
 /// Write bytes to a file by writing a temporary sibling and renaming it into place.
 ///
-/// A crash leaves the previous file intact rather than a half-written one.
+/// A crash leaves the previous file intact rather than a half-written one. The replace —
+/// a unique temporary, `sync_all`, the rename, the directory sync, and the short retry a
+/// Windows sharing violation needs — is `vn_platform::store`'s, because four applications
+/// wrote it four times.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    crate::paths::ensure_dir(parent)?;
-    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
-    temp.write_all(bytes)?;
-    temp.as_file().sync_all()?;
-    // Replacing a file can be refused for a moment on Windows while another handle —
-    // an antivirus scanner, the search indexer, a second ranger window — still has it
-    // open. A scan result is worth a few short retries rather than a lost save.
-    let mut attempt = 0_u32;
-    let mut result = temp.persist(path);
-    loop {
-        match result {
-            Ok(_) => return Ok(()),
-            Err(error) => {
-                let transient = is_transient_replace(&error.error);
-                if attempt < 3 && transient {
-                    attempt += 1;
-                    std::thread::sleep(std::time::Duration::from_millis(60 * u64::from(attempt)));
-                    result = error.file.persist(path);
-                } else {
-                    return Err(error.error);
-                }
-            }
-        }
-    }
-}
-
-fn is_transient_replace(error: &std::io::Error) -> bool {
-    matches!(error.kind(), std::io::ErrorKind::PermissionDenied)
-        || matches!(error.raw_os_error(), Some(5) | Some(32))
+    vn_platform::store::write_atomic(path, bytes).map_err(|error| std::io::Error::other(error.to_string()))
 }
 
 /// Write a Markdown report next to the JSON exports.

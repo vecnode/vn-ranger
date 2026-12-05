@@ -416,7 +416,7 @@ fn digest_of_bytes(bytes: &[u8]) -> String {
 }
 
 fn format_time(unix: u64) -> String {
-    vnr_core::time::format_utc(unix)
+    vnr_core::utc(unix)
 }
 
 #[cfg(test)]

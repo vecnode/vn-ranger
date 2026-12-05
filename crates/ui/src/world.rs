@@ -40,10 +40,9 @@ pub enum View {
 impl View {
     /// Every view, in navigation order.
     ///
-    /// The order is the rail's: three consecutive groups — Security, Cleaning and the
-    /// Settings row that closes the list. A view added to the end of this array without a
-    /// group is caught by `the_rail_groups_cover_every_page`.
-    pub const ALL: [View; 11] = [
+    /// The order is the rail's: two labelled groups, then the Settings row. A view added to
+    /// the end of this array without a group is caught by `the_rail_groups_cover_every_page`.
+    pub const ALL: &'static [View] = &[
         View::Overview,
         View::Findings,
         View::Packs,
@@ -117,6 +116,56 @@ impl View {
             Self::Actions => "What ranger has done, and what it can put back.",
             Self::Report => "A record you can read, export and keep.",
             Self::Settings => "How ranger runs, and what it will not do.",
+        }
+    }
+}
+
+/// The shell draws the rail from this: a slug for the preferences file, a label, the
+/// sentence under the page heading, the group it belongs to, and the line icon it carries.
+impl vn_ui::screen::Screen for View {
+    const ALL: &'static [Self] = View::ALL;
+
+    fn slug(self) -> &'static str {
+        match self {
+            Self::Overview => "overview",
+            Self::Findings => "findings",
+            Self::Packs => "packs",
+            Self::Processes => "processes",
+            Self::Startup => "startup",
+            Self::Listeners => "listeners",
+            Self::Changes => "changes",
+            Self::Clean => "clean",
+            Self::Actions => "actions",
+            Self::Report => "report",
+            Self::Settings => "settings",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        View::label(self)
+    }
+
+    fn subtitle(self) -> &'static str {
+        View::subtitle(self)
+    }
+
+    fn group(self) -> &'static str {
+        View::group(self)
+    }
+
+    fn icon(self) -> vn_ui::icons::Icon {
+        match self {
+            Self::Overview => vn_ui::icons::Icon::Dashboard,
+            Self::Findings => vn_ui::icons::Icon::Shield,
+            Self::Packs => vn_ui::icons::Icon::Package,
+            Self::Processes => vn_ui::icons::Icon::Rows,
+            Self::Startup => vn_ui::icons::Icon::Play,
+            Self::Listeners => vn_ui::icons::Icon::Network,
+            Self::Changes => vn_ui::icons::Icon::Activity,
+            Self::Clean => vn_ui::icons::Icon::Trash,
+            Self::Actions => vn_ui::icons::Icon::Lock,
+            Self::Report => vn_ui::icons::Icon::Document,
+            Self::Settings => vn_ui::icons::Icon::Sliders,
         }
     }
 }
@@ -670,6 +719,8 @@ pub enum Action {
     SetWatch(bool),
     /// Show or hide the live poll indicator.
     SetPollLed(bool),
+    /// The person dismissed the status sentence the shell was showing.
+    DismissNotice,
     /// Switch between the dark and light theme.
     SetDark(bool),
     /// Remember the view the person chose.

@@ -9,8 +9,9 @@
 use egui::RichText;
 
 use crate::clean::CleanState;
+use crate::widgets::Tone;
 use crate::world::{Action, JournalRow, QuarantineRow, World};
-use crate::{theme, widgets};
+use crate::{fonts, icons, look, widgets};
 
 /// The word a person types to delete a quarantined file for good.
 pub(crate) const DELETE_WORD: &str = "DELETE";
@@ -61,7 +62,8 @@ fn quarantine(ui: &mut egui::Ui, world: &World, ask: &mut PurgeAsk, actions: &mu
             widgets::section(
                 ui,
                 "Quarantine",
-                "Files ranger moved out of the way. A restore checks the bytes before it writes.",
+                None,
+                Some("Files ranger moved out of the way. A restore checks the bytes before it writes."),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
@@ -90,23 +92,23 @@ fn quarantine(ui: &mut egui::Ui, world: &World, ask: &mut PurgeAsk, actions: &mu
 }
 
 fn row_line(ui: &mut egui::Ui, row: &QuarantineRow, ask: &mut PurgeAsk, actions: &mut Vec<Action>) {
-    widgets::border(ui, |ui| {
+    look::row(ui, |ui| {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.label(
                     RichText::new(&row.original_path)
                         .size(12.0)
-                        .family(theme::semibold()),
+                        .family(fonts::semibold()),
                 );
                 ui.add_space(2.0);
                 let detail = format!(
                     "{} · {} · taken {} · {}",
-                    widgets::bytes(row.bytes),
+                    vn_core::bytes::format_bytes(row.bytes),
                     row.hash_short,
                     row.at_label,
                     row.reason
                 );
-                ui.label(RichText::new(detail).size(11.0).color(theme::muted(ui)));
+                ui.label(RichText::new(detail).size(11.0).color(look::muted(ui)));
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ask.target.as_deref() == Some(row.id.as_str()) {
@@ -114,7 +116,8 @@ fn row_line(ui: &mut egui::Ui, row: &QuarantineRow, ask: &mut PurgeAsk, actions:
                     if ui
                         .add_enabled(
                             ready,
-                            egui::Button::new(RichText::new("Delete for good").size(11.5)).fill(theme::BAD),
+                            egui::Button::new(RichText::new("Delete for good").size(11.5))
+                                .fill(look::danger(ui)),
                         )
                         .on_hover_text(
                             "There is no undo for this one. Ranger deletes the stored copy and \
@@ -169,42 +172,49 @@ fn journal(ui: &mut egui::Ui, world: &World) {
         widgets::section(
             ui,
             "Journal",
-            "What ranger observed and what it did, newest first. It is a file in the data \
-             directory, not a database.",
+            None,
+            Some(
+                "What ranger observed and what it did, newest first. It is a file in the data \
+                 directory, not a database.",
+            ),
         );
         if world.journal_damaged {
             ui.add_space(4.0);
-            widgets::dot_line(
+            widgets::icon_label(
                 ui,
-                theme::ATTENTION,
+                icons::Icon::Alert,
                 "A line of the journal could not be read and was skipped. Nothing before it was lost.",
+                Tone::Warn,
             );
         }
         ui.add_space(4.0);
         if let Some(seq) = world.journal_chain_broken {
-            widgets::dot_line(
+            widgets::icon_label(
                 ui,
-                theme::ATTENTION,
+                icons::Icon::Alert,
                 &format!(
                     "The hash chain does not verify at entry {seq}: a fact in that line, or a line \
                      around it, is not what was written. The record up to the entry before it still \
                      verifies."
                 ),
+                Tone::Warn,
             );
         } else if let Some(from) = world.journal_unchained_from {
-            widgets::dot_line(
+            widgets::icon_label(
                 ui,
-                theme::muted(ui),
+                icons::Icon::Dot,
                 &format!(
                     "The chain covers entries from {from} onwards. Earlier lines were written before \
                      the chain existed, so they cannot be covered retroactively."
                 ),
+                Tone::Na,
             );
         } else if !world.journal.is_empty() {
-            widgets::dot_line(
+            widgets::icon_label(
                 ui,
-                theme::OK,
+                icons::Icon::Check,
                 "The hash chain verifies: every line covers the one before it.",
+                Tone::Ok,
             );
         }
         ui.add_space(8.0);
@@ -234,12 +244,12 @@ fn journal_line(ui: &mut egui::Ui, row: &JournalRow) {
             RichText::new(format!("#{}", row.seq))
                 .size(10.5)
                 .monospace()
-                .color(theme::muted(ui)),
+                .color(look::muted(ui)),
         );
         let colour = if row.interrupted || row.kind == "error" {
-            theme::ATTENTION
+            look::warn(ui)
         } else {
-            theme::muted(ui)
+            look::muted(ui)
         };
         ui.label(RichText::new(&row.at_label).size(10.5).color(colour));
         let kind = match row.action {
@@ -249,9 +259,9 @@ fn journal_line(ui: &mut egui::Ui, row: &JournalRow) {
         ui.label(
             RichText::new(kind)
                 .size(10.5)
-                .family(theme::semibold())
+                .family(fonts::semibold())
                 .color(if row.interrupted {
-                    theme::ATTENTION
+                    look::warn(ui)
                 } else {
                     ui.visuals().text_color()
                 }),
@@ -262,13 +272,13 @@ fn journal_line(ui: &mut egui::Ui, row: &JournalRow) {
                 .color(ui.visuals().text_color()),
         );
         if !row.detail.is_empty() {
-            ui.label(RichText::new(&row.detail).size(10.5).color(theme::muted(ui)));
+            ui.label(RichText::new(&row.detail).size(10.5).color(look::muted(ui)));
         }
         if row.interrupted {
             ui.label(
                 RichText::new("no result was recorded")
                     .size(10.5)
-                    .color(theme::ATTENTION),
+                    .color(look::warn(ui)),
             );
         }
     });

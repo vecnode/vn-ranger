@@ -167,7 +167,7 @@ pub fn view(keys: &Keys, active: Option<&Pack>) -> vnr_ui::Packs {
         .iter()
         .map(|stored| vnr_ui::KeyRow {
             fingerprint: stored.fingerprint.clone(),
-            added: vnr_core::time::format_utc(stored.added_at_unix),
+            added: vnr_core::utc(stored.added_at_unix),
             packs: signed_by
                 .iter()
                 .find(|(fingerprint, _)| *fingerprint == stored.fingerprint)
