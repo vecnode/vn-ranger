@@ -1274,6 +1274,7 @@ impl App {
                 self.settings.view = Some(view.label().to_owned());
                 self.persist_settings();
             }
+            Action::DismissNotice => self.world.notice = None,
             Action::OpenDataDir => self.open(&vnr_native::paths::data_dir()),
             Action::OpenSignaturesDir => {
                 let directory = vnr_native::paths::signatures_dir();
@@ -1601,7 +1602,7 @@ impl App {
                     format!(
                         "A dry run counted {entries} entries, {}, in {elapsed} ms. Nothing was \
                          removed and nothing was recorded.",
-                        vnr_ui::widgets::bytes(bytes)
+                        vn_core::bytes::format_bytes(bytes)
                     )
                 });
             }
@@ -1661,7 +1662,7 @@ impl App {
                         "Removed {removed} entries, {}, from {surfaces} surfaces. {skipped} \
                          skipped, {refused} refused. The journal has the record, and the list \
                          below was walked again.",
-                        vnr_ui::widgets::bytes(bytes)
+                        vn_core::bytes::format_bytes(bytes)
                     )
                 });
             }
@@ -1752,7 +1753,7 @@ impl App {
                 self.world.notice = Some(format!(
                     "{} file(s), {}, written to {}. The manifest names the hash of each one.",
                     package.files.len(),
-                    vnr_ui::widgets::bytes(package.bytes()),
+                    vn_core::bytes::format_bytes(package.bytes()),
                     package.folder.display()
                 ));
                 if journal_ok {

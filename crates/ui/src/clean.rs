@@ -10,8 +10,9 @@ use std::collections::BTreeSet;
 
 use egui::RichText;
 
+use crate::widgets::Tone;
 use crate::world::{Action, CleanChoice, CleanItem, CleanReport, CleanSurface, World};
-use crate::{theme, widgets};
+use crate::{fonts, icons, look, widgets};
 
 /// What the clean card remembers between frames.
 #[derive(Default)]
@@ -181,7 +182,7 @@ impl Totals {
             parts.join(" and ")
         };
         if self.bytes > 0 {
-            text.push_str(&format!(", {}", widgets::bytes(self.bytes)));
+            text.push_str(&format!(", {}", vn_core::bytes::format_bytes(self.bytes)));
         }
         text
     }
@@ -261,8 +262,11 @@ fn header(ui: &mut egui::Ui, world: &World, actions: &mut Vec<Action>) {
         widgets::section(
             ui,
             "Clean",
-            "Temporary files and caches ranger is allowed to remove from. A dry run lists and \
-             counts them; nothing moves until you say so.",
+            None,
+            Some(
+                "Temporary files and caches ranger is allowed to remove from. A dry run lists and \
+                 counts them; nothing moves until you say so.",
+            ),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if world.clean_running {
@@ -297,10 +301,11 @@ fn body(ui: &mut egui::Ui, report: &CleanReport, state: &mut CleanState, actions
         surface_row(ui, surface, state);
     }
     if report.cancelled {
-        widgets::dot_line(
+        widgets::icon_label(
             ui,
-            theme::ATTENTION,
+            icons::Icon::Alert,
             "The dry run was stopped before it finished, so this list is partial.",
+            Tone::Warn,
         );
     }
     ui.add_space(4.0);
@@ -308,7 +313,7 @@ fn body(ui: &mut egui::Ui, report: &CleanReport, state: &mut CleanState, actions
 }
 
 fn surface_row(ui: &mut egui::Ui, surface: &CleanSurface, state: &mut CleanState) {
-    widgets::border(ui, |ui| {
+    look::row(ui, |ui| {
         ui.horizontal(|ui| {
             let has_items = !surface.items.is_empty();
             let mut on = state.surface_selected(surface);
@@ -316,7 +321,7 @@ fn surface_row(ui: &mut egui::Ui, surface: &CleanSurface, state: &mut CleanState
                 has_items,
                 egui::Checkbox::new(
                     &mut on,
-                    RichText::new(&surface.label).size(11.5).family(theme::semibold()),
+                    RichText::new(&surface.label).size(11.5).family(fonts::semibold()),
                 ),
             );
             if check.changed() {
@@ -341,15 +346,15 @@ fn surface_row(ui: &mut egui::Ui, surface: &CleanSurface, state: &mut CleanState
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if surface.opt_in {
-                    widgets::badge(ui, "off by default", theme::ATTENTION);
+                    widgets::badge(ui, "off by default", Tone::Warn);
                 }
             });
         });
         ui.add_space(2.0);
-        ui.label(RichText::new(detail(surface)).size(10.5).color(theme::muted(ui)));
+        ui.label(RichText::new(detail(surface)).size(10.5).color(look::muted(ui)));
         let kept = surface.kept_sentence();
         if !kept.is_empty() {
-            ui.label(RichText::new(kept).size(10.0).color(theme::muted(ui)));
+            ui.label(RichText::new(kept).size(10.0).color(look::muted(ui)));
         }
         if state.open.contains(&surface.id) {
             ui.add_space(4.0);
@@ -370,7 +375,10 @@ fn detail(surface: &CleanSurface) -> String {
         "files",
     );
     let folders_found = surface.items.iter().filter(|item| item.is_dir).count();
-    let mut line = format!("{files} · {} in {folders}", widgets::bytes(surface.bytes()));
+    let mut line = format!(
+        "{files} · {} in {folders}",
+        vn_core::bytes::format_bytes(surface.bytes())
+    );
     if folders_found > 0 {
         line.push_str(&format!(
             " · {} empty",
@@ -417,9 +425,9 @@ fn item_row(ui: &mut egui::Ui, item: &CleanItem, state: &mut CleanState) {
             let text = if item.is_dir {
                 "empty folder".to_owned()
             } else {
-                widgets::bytes(item.bytes)
+                vn_core::bytes::format_bytes(item.bytes)
             };
-            ui.label(RichText::new(text).size(10.0).color(theme::muted(ui)));
+            ui.label(RichText::new(text).size(10.0).color(look::muted(ui)));
         });
     });
 }
@@ -439,7 +447,7 @@ fn footer(ui: &mut egui::Ui, report: &CleanReport, state: &mut CleanState, actio
         } else {
             format!("{} selected, of {} found.", selected.sentence(), found.sentence())
         };
-        ui.label(RichText::new(line).size(11.0).color(theme::muted(ui)));
+        ui.label(RichText::new(line).size(11.0).color(look::muted(ui)));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
                 .add_enabled(
@@ -464,11 +472,11 @@ fn confirm(
     actions: &mut Vec<Action>,
 ) {
     let labels = state.labels(report);
-    widgets::border(ui, |ui| {
+    look::row(ui, |ui| {
         ui.label(
             RichText::new(format!("Remove {} from {}?", totals.sentence(), list(&labels)))
                 .size(12.0)
-                .family(theme::semibold()),
+                .family(fonts::semibold()),
         );
         ui.add_space(2.0);
         ui.label(
@@ -478,7 +486,7 @@ fn confirm(
                  journal before it starts.",
             )
             .size(10.5)
-            .color(theme::muted(ui)),
+            .color(look::muted(ui)),
         );
         ui.add_space(6.0);
         ui.horizontal(|ui| {
@@ -488,7 +496,7 @@ fn confirm(
                         RichText::new(format!("Remove {}", plural(totals.entries(), "entry", "entries")))
                             .size(11.5),
                     )
-                    .fill(theme::BAD),
+                    .fill(look::danger(ui)),
                 )
                 .on_hover_text("There is no undo for a cache entry. A program rebuilds it.")
                 .clicked()
@@ -661,7 +669,7 @@ mod tests {
                 bytes: 327_155_000,
             }
             .sentence(),
-            "1,204 files and 12 empty folders, 312.0 MB"
+            "1,204 files and 12 empty folders, 312 MiB"
         );
         assert_eq!(
             Totals {

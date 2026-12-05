@@ -3,30 +3,49 @@
 //! The interface draws a [`World`] and returns [`Action`]s. It does not scan, read a
 //! configuration file or start a process: the shell does those things and hands the
 //! result back. That boundary is what makes every view a function of data.
+//!
+//! The window's chrome — the top bar, the rail, the page header, the notice and the theme
+//! switch — is [`vn_shell::chrome::Chrome`]'s. What stays here is what ranger does inside a
+//! page: the command palette, the dialogs that name a thing before it goes, and the error
+//! card. The theme, the widgets, the icons and the fonts are the suite's and are re-exported
+//! under the names the pages already use, so `crate::theme::…` is `vn_ui::theme::…`.
 
 #![warn(missing_docs)]
 #![forbid(unsafe_code)]
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
-pub mod fonts;
-pub mod icons;
-pub mod theme;
+pub mod look;
 pub mod views;
-pub mod widgets;
-
-mod world;
 
 mod act;
 
 mod clean;
 
+mod world;
+
+pub use look::BRAND;
 pub use world::{
     Action, AutostartState, CleanChoice, CleanItem, CleanReport, CleanSurface, ContentReport, ContentScan,
     DeepCheck, DeepSummary, JournalRow, KeyRow, Live, PackRow, Packs, QuarantineRow, ScanState, TrayState,
     View, WatchReport, World,
 };
 
-use egui::{Align2, CornerRadius, FontId, Margin, RichText, Sense, vec2};
+// The theme, the widget vocabulary, the icon set and the typefaces are the suite's, not this
+// application's. Re-exporting them keeps every existing `crate::theme::…`, `crate::widgets::…`
+// and `crate::icons::…` path resolving to `vn_ui`, so the pages did not have to learn four new
+// paths in a port that is otherwise about deletion.
+pub use vn_ui::{fonts, icons, theme, widgets};
+
+use std::cell::{Cell, RefCell};
+
+use egui::{Align2, Margin, RichText, Sense, vec2};
+use vn_core::notice::Notice;
+use vn_shell::chrome::{self, Chrome, ShellEvent};
+use vn_shell::meta::AppMeta;
+use vn_shell::prefs::WindowPrefs;
+use vn_ui::screen::Screen as _;
+
+use widgets::Tone;
 
 /// The height of the top bar's action controls, so the circle and the button agree.
 const ACTION_HEIGHT: f32 = 26.0;
@@ -118,7 +137,7 @@ impl SortKey {
 ///
 /// A busy machine runs the same executable a dozen times, so a flat list answers "what is
 /// running" with twelve identical rows. Grouping is the view's own decision and changes
-/// nothing about the facts.
+/// nothing about the scan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ProcessGrouping {
     /// One row per name, with its pids under it.
@@ -145,7 +164,7 @@ impl ProcessGrouping {
     }
 }
 
-/// The quick filters above the process table.
+/// Which processes the table shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ProcessFilter {
     All,
@@ -172,7 +191,7 @@ impl ProcessFilter {
     }
 }
 
-/// How findings are ordered.
+/// How the findings are ordered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FindingSort {
     Severity,
@@ -192,7 +211,7 @@ impl FindingSort {
     }
 }
 
-/// Which sources the Changes view shows.
+/// Which changes the Changes page shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ChangeFilter {
     All,
@@ -228,19 +247,16 @@ impl ChangeFilter {
 /// The interface's own state: what is on screen, not what is true about the machine.
 pub struct Ui {
     pub(crate) view: View,
-    last_view: View,
     pub(crate) search: String,
     pub(crate) selected_process: Option<u32>,
     pub(crate) selected_autorun: Option<String>,
     pub(crate) only_public: bool,
     pub(crate) confirm_elevate: bool,
     pub(crate) dark: bool,
-    /// The mode the context was last built with, or `None` before the first frame.
-    ///
-    /// The palette is applied when this stops matching `dark`, which is what keeps the
-    /// window from rebuilding its whole style sixty times a second for a value that has
-    /// not changed.
-    applied_dark: Option<bool>,
+    /// The suite's chrome: the top bar, the rail, the page header, the notice and the
+    /// theme switch. Built on the first frame and rebuilt when a page or the palette asks
+    /// for another one, because the chrome owns navigation and has no setter for it.
+    chrome: Option<Chrome>,
     pub(crate) open_path: Option<String>,
     /// When the last poll arrived, on egui's clock. `None` until one has.
     led_flash: Option<f64>,
@@ -279,12 +295,6 @@ pub struct Ui {
     watch_new: String,
     error_seen: Option<(String, u64)>,
     error_dismissed: Option<String>,
-    /// The notice as it was first seen, and the second it appeared, so a status sentence
-    /// behaves like a message rather than like a line of the page.
-    notice_seen: Option<(String, u64)>,
-    notice_dismissed: Option<String>,
-    /// The application mark: the crystal on its ink tile, the same bytes the window icon uses.
-    mark: egui::TextureHandle,
 }
 
 /// One row in the command palette.
@@ -302,46 +312,36 @@ enum PaletteHit {
     Action(Action),
 }
 
-/// Upload one of the embedded marks as a texture.
-///
-/// A mark that is the wrong size is a one-pixel transparent texture rather than a panic: an
-/// asset edited by hand should cost the picture, not the window.
-fn upload(ctx: &egui::Context, name: &str, rgba: &[u8]) -> egui::TextureHandle {
-    const SIDE: usize = 64;
-    let image = if rgba.len() == SIDE * SIDE * 4 {
-        egui::ColorImage::from_rgba_unmultiplied([SIDE, SIDE], rgba)
-    } else {
-        egui::ColorImage::from_rgba_unmultiplied([1, 1], &[0, 0, 0, 0])
-    };
-    ctx.load_texture(name, image, egui::TextureOptions::LINEAR)
+/// What the shell needs to know about this application.
+#[must_use]
+pub fn meta() -> AppMeta {
+    AppMeta {
+        brand: look::BRAND,
+        app_id: "vn-ranger",
+        version: env!("CARGO_PKG_VERSION"),
+    }
 }
 
 impl Ui {
-    /// Build the interface and upload the application mark once.
+    /// Build the interface and install the suite's brand and typefaces once.
     ///
-    /// One mark for both themes: the crystal on the suite's ink tile, which is what the
-    /// window icon is built from too. The tile reads on paper as well as on ink, so the top
-    /// bar does not have to swap artwork when the theme changes.
+    /// One mark for both themes: the suite's crystal with ranger's ember inlay, which is what
+    /// the window icon is built from too.
     #[must_use]
     pub fn new(ctx: &egui::Context) -> Self {
         fonts::install(ctx);
-        let mark = upload(
-            ctx,
-            "vn-ranger-mark",
-            include_bytes!("../../../assets/logo/vn-ranger-app.rgba"),
-        );
+        theme::install(ctx, look::BRAND);
         Self {
             view: View::Overview,
-            last_view: View::Overview,
             search: String::new(),
             selected_process: None,
             selected_autorun: None,
             only_public: false,
             confirm_elevate: false,
-            // Paper is what a new installation opens on. Dark is one choice away on
-            // Settings, and the choice is remembered once it is made.
+            // Paper is what a new installation opens on. Dark is one choice away, and the
+            // choice is remembered once it is made.
             dark: false,
-            applied_dark: None,
+            chrome: None,
             open_path: None,
             led_flash: None,
             project_open: false,
@@ -372,18 +372,27 @@ impl Ui {
             palette_index: 0,
             watch_new: String::new(),
             error_seen: None,
-            notice_seen: None,
-            notice_dismissed: None,
             error_dismissed: None,
-            mark,
         }
+    }
+
+    /// The chrome for a page and a palette.
+    fn chrome_for(&self, view: View, dark: bool) -> Chrome {
+        Chrome::new(
+            meta(),
+            view,
+            &WindowPrefs {
+                screen: view.slug().to_owned(),
+                dark,
+            },
+        )
     }
 
     /// Record that a poll just arrived, so the indicator flashes on this frame.
     ///
     /// The flash is a timestamp rather than a toggle, and one repaint is asked for so the
     /// flash ends even when nothing else is drawing. A toggle would read as a metronome
-    /// and would keep looking alive after the thread that feeds it had stopped.
+    /// and would keep looking alive after the thread that fed it had stopped.
     pub fn note_poll(&mut self, ctx: &egui::Context) {
         self.led_flash = Some(ctx.input(|input| input.time));
         ctx.request_repaint_after(std::time::Duration::from_secs_f64(LED_FLASH_SECONDS));
@@ -392,9 +401,11 @@ impl Ui {
     /// Apply the theme loaded from the settings file.
     ///
     /// The palette is built on the next frame rather than here: this method has no context,
-    /// and the one place that knows the window is [`Self::show`].
+    /// and the one place that knows the window is [`Self::show`]. The chrome is rebuilt from
+    /// the new mode so the frame it draws is the frame the person asked for.
     pub fn set_dark(&mut self, dark: bool) {
         self.dark = dark;
+        self.chrome = None;
     }
 
     /// Apply the palette now, before the first frame.
@@ -404,12 +415,12 @@ impl Ui {
     /// message to the native title bar, which is why the palette has to be in force by then.
     pub fn apply_theme(&mut self, ctx: &egui::Context) {
         theme::apply(ctx, self.dark);
-        self.applied_dark = Some(self.dark);
     }
 
     /// Apply the view loaded from the settings file.
     pub fn set_view(&mut self, view: View) {
         self.view = view;
+        self.chrome = None;
     }
 
     /// The theme currently on screen.
@@ -421,13 +432,6 @@ impl Ui {
     /// Draw one frame and return what the person asked for.
     pub fn show(&mut self, root: &mut egui::Ui, world: &World) -> Vec<Action> {
         let ctx = root.ctx().clone();
-        if self.applied_dark != Some(self.dark) {
-            self.apply_theme(&ctx);
-        }
-        // The title bar is the one surface egui does not paint, and Windows colours its
-        // caption from a message that can arrive too early: see `refresh_window_theme`.
-        theme::refresh_window_theme(&ctx);
-        let mut actions = Vec::new();
         if ctx.input_mut(|input| {
             input.consume_key(egui::Modifiers::COMMAND, egui::Key::K)
                 || input.consume_key(egui::Modifiers::CTRL, egui::Key::K)
@@ -451,43 +455,96 @@ impl Ui {
             self.selected_process = None;
             self.selected_autorun = None;
         }
-        let view_changed = self.last_view != self.view;
-        self.last_view = self.view;
-        self.top_bar(root, world, &mut actions);
-        self.rail(root, world);
+
+        if self.chrome.is_none() {
+            self.chrome = Some(self.chrome_for(self.view, self.dark));
+        }
+        let Some(mut chrome) = self.chrome.take() else {
+            return Vec::new();
+        };
+
+        // The counts are read before the page callback borrows `self` mutably; the closure
+        // captures the `Copy` values, not the window.
+        let counters = Counters::from_world(world);
+        let badges = move |view: View| counters.count_for(view);
+
+        // The top bar's controls are application actions, so they live in the shell's status
+        // slot. The closure may not borrow the window: what a click asks for is collected in a
+        // cell and drained after the frame, the same way the page's actions are.
+        let now = ctx.input(|input| input.time);
+        let led = led_state(
+            world.poll_enabled,
+            world.live.as_ref().map(|live| live.at_unix),
+            world.now_unix,
+            self.led_flash.map(|at| now - at),
+        );
+        let status_actions: RefCell<Vec<Action>> = RefCell::new(Vec::new());
+        let project = Cell::new(false);
+        let project_rect = Cell::new(egui::Rect::NOTHING);
+        let status = |ui: &mut egui::Ui| {
+            status_bar(ui, world, led, &status_actions, &project_rect, &project);
+        };
+
+        // The filter field is the page header's tool on the three table pages. The string is
+        // moved out for the frame, edited through the cell by the header, and handed back to
+        // the page before it draws, so a keystroke filters the same frame it is typed.
+        let header_page = View::from_slug(chrome.screen_slug()).unwrap_or(self.view);
+        let search = RefCell::new(std::mem::take(&mut self.search));
+        let header_tools = |ui: &mut egui::Ui| {
+            if matches!(header_page, View::Processes | View::Startup | View::Listeners) {
+                widgets::search_field(ui, &mut search.borrow_mut(), "Filter…", 230.0);
+            }
+        };
+
+        let notice = world.notice.clone().map(Notice::info);
+        let view = chrome::View::<View> {
+            badges: Some(&badges),
+            status: Some(&status),
+            header_tools: Some(&header_tools),
+            busy: world.busy(),
+            notice,
+        };
         let view_before_draw = self.view;
-        egui::CentralPanel::default()
-            .frame(
-                egui::Frame::new()
-                    .fill(theme::panel(self.dark))
-                    .inner_margin(Margin::symmetric(20, 14)),
-            )
-            .show(root, |ui| {
-                self.page_header(ui);
-                ui.add_space(10.0);
-                let view = self.view;
-                if matches!(
-                    view,
-                    View::Processes | View::Startup | View::Listeners | View::Findings
-                ) {
-                    self.draw_view(ui, world, &mut actions, view);
-                } else {
-                    let mut scroll = egui::ScrollArea::vertical()
-                        .auto_shrink([false, false])
-                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
-                        .id_salt(self.view.label());
-                    if view_changed {
-                        scroll = scroll.vertical_scroll_offset(0.0);
-                    }
-                    scroll.show(ui, |ui| self.draw_view(ui, world, &mut actions, view));
+        let mut actions = Vec::new();
+        let output = {
+            let mut page = |ui: &mut egui::Ui, screen: View| {
+                self.view = screen;
+                self.search = search.borrow().clone();
+                let mut page_actions = Vec::new();
+                self.draw_view(ui, world, &mut page_actions, screen);
+                page_actions
+            };
+            chrome.show(root, &view, &mut page)
+        };
+        self.search = search.into_inner();
+        self.project_rect = project_rect.get();
+        if project.get() {
+            self.project_open = true;
+        }
+        actions.extend(status_actions.into_inner());
+        actions.extend(output.actions);
+        for event in output.events {
+            match event {
+                ShellEvent::SetScreen(screen) => {
+                    self.view = screen;
+                    actions.push(Action::SetView(screen));
                 }
-            });
+                ShellEvent::SetDark(dark) => {
+                    self.dark = dark;
+                    actions.push(Action::SetDark(dark));
+                }
+                ShellEvent::DismissNotice => actions.push(Action::DismissNotice),
+            }
+        }
         if self.view != view_before_draw {
             actions.push(Action::SetView(self.view));
         }
         if let Some(path) = self.open_path.take() {
             actions.push(Action::OpenPath(path));
         }
+
+        // Application content, not chrome: drawn after the frame so a dialog sits over the
+        // page it is about.
         self.modal(&ctx, &mut actions);
         self.project_modal(&ctx);
         self.suppress_modal(&ctx, &mut actions);
@@ -495,7 +552,22 @@ impl Ui {
         self.startup_add_modal(&ctx, &mut actions);
         self.palette(&ctx, world, &mut actions);
         self.toast(&ctx, world);
-        self.notice(&ctx, world);
+
+        // The command palette can ask for another page, and the page callback can too. The
+        // chrome has no setter for its screen, so a request rebuilds it once, at the end of
+        // the frame, opening on the page that was asked for.
+        let current = View::from_slug(chrome.screen_slug()).unwrap_or(self.view);
+        let target = if self.view != view_before_draw {
+            self.view
+        } else {
+            current
+        };
+        if self.view != view_before_draw || chrome.is_dark() != self.dark {
+            self.view = target;
+            self.chrome = Some(self.chrome_for(target, self.dark));
+        } else {
+            self.chrome = Some(chrome);
+        }
         actions
     }
 
@@ -515,251 +587,35 @@ impl Ui {
         }
     }
 
-    fn top_bar(&mut self, root: &mut egui::Ui, world: &World, actions: &mut Vec<Action>) {
-        egui::Panel::top("top")
-            .exact_size(theme::TOP_BAR)
-            .frame(
-                egui::Frame::new()
-                    .fill(theme::window(self.dark))
-                    .inner_margin(Margin::symmetric(18, 8)),
-            )
-            .show(root, |ui| {
-                ui.horizontal_centered(|ui| {
-                    ui.add(egui::Image::new(egui::load::SizedTexture::new(
-                        self.mark.id(),
-                        vec2(28.0, 28.0),
-                    )));
-                    ui.add_space(4.0);
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new("vn-ranger").size(14.5).family(theme::semibold()));
-                        ui.label(
-                            RichText::new("A quiet ranger for your machine.")
-                                .size(10.5)
-                                .color(theme::muted(ui)),
-                        );
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let project = project_button(ui).on_hover_text("About this project");
-                        self.project_rect = project.rect;
-                        if project.clicked() {
-                            self.project_open = true;
-                        }
-                        let scan = ui.add_enabled(
-                            !world.busy(),
-                            egui::Button::new(
-                                RichText::new("Scan now")
-                                    .size(12.5)
-                                    .family(theme::semibold())
-                                    .color(theme::ON_EMBER),
-                            )
-                            .fill(theme::EMBER)
-                            .min_size(vec2(0.0, ACTION_HEIGHT)),
-                        );
-                        if scan.clicked() {
-                            actions.push(Action::Scan);
-                        }
-                        // The two sizes beside the ordinary scan. A quick scan is what a
-                        // person reaches for while something is happening; a deep scan is
-                        // the one that reads bytes and takes a while, so it is named.
-                        ui.add_enabled_ui(!world.busy(), |ui| {
-                            ui.menu_button("Size", |ui| {
-                                for profile in vnr_core::ScanProfile::ALL {
-                                    if ui
-                                        .button(profile.label())
-                                        .on_hover_text(profile.one_line())
-                                        .clicked()
-                                    {
-                                        actions.push(Action::ScanProfile(profile));
-                                        ui.close();
-                                    }
-                                }
-                            })
-                            .response
-                            .on_hover_text("How much a scan reads");
-                        });
-                        if world.poll_enabled && world.poll_led {
-                            let now = ui.input(|input| input.time);
-                            let state = led_state(
-                                world.poll_enabled,
-                                world.live.as_ref().map(|live| live.at_unix),
-                                world.now_unix,
-                                self.led_flash.map(|at| now - at),
-                            );
-                            poll_led(ui, state);
-                        }
-                        match &world.scan {
-                            ScanState::Running(step) => {
-                                ui.spinner();
-                                ui.label(RichText::new(step.as_str()).size(11.5).color(theme::muted(ui)));
-                                if ui
-                                    .add(egui::Button::new(RichText::new("Cancel").size(10.5)).frame(false))
-                                    .on_hover_text("Stop after the collector that is running now.")
-                                    .clicked()
-                                {
-                                    actions.push(Action::CancelScan);
-                                }
-                            }
-                            ScanState::Idle => {
-                                if world.snapshot().is_some_and(|snapshot| snapshot.elevated) {
-                                    widgets::badge(ui, "ADMIN", theme::ATTENTION);
-                                }
-                            }
-                        }
-                    });
-                });
-            });
-    }
-
-    fn rail(&mut self, root: &mut egui::Ui, world: &World) {
-        egui::Panel::left("rail")
-            .resizable(false)
-            .exact_size(theme::RAIL_WIDTH)
-            .frame(
-                egui::Frame::new()
-                    .fill(theme::window(self.dark))
-                    .inner_margin(Margin::ZERO),
-            )
-            .show(root, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                // The foot is a panel of its own, so the two lines stay at the bottom of
-                // the rail however many pages the groups hold.
-                rail_foot(ui, world);
-
-                let counters = Counters::from_world(world);
-                let mut previous_group = "";
-                for view in View::ALL {
-                    if view == View::Settings {
-                        continue;
-                    }
-                    if view.group() != previous_group {
-                        ui.add_space(10.0);
-                        ui.horizontal(|ui| {
-                            ui.add_space(18.0);
-                            widgets::micro_label(ui, view.group(), theme::palette(ui.ctx()).text_4);
-                        });
-                        ui.add_space(2.0);
-                        previous_group = view.group();
-                    }
-                    self.nav(ui, view, counters.count_for(view));
-                }
-
-                // Settings is a place you go, like a page, so it closes the list rather
-                // than sitting in a group of one. The divider is what says "section".
-                ui.add_space(14.0);
-                let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-                ui.painter().hline(
-                    rect.x_range(),
-                    rect.center().y,
-                    egui::Stroke::new(1.0, theme::border(ui)),
-                );
-                ui.add_space(6.0);
-                self.nav(ui, View::Settings, None);
-            });
-    }
-
-    fn nav(&mut self, ui: &mut egui::Ui, view: View, count: Option<Count>) {
-        let palette = theme::palette(ui.ctx());
-        let (rect, response) =
-            ui.allocate_exact_size(vec2(ui.available_width(), theme::RAIL_ROW), Sense::click());
-        let selected = self.view == view;
-        if selected {
-            ui.painter()
-                .rect_filled(rect, CornerRadius::ZERO, palette.accent_bg);
-            ui.painter().rect_filled(
-                egui::Rect::from_min_size(rect.min, vec2(3.0, rect.height())),
-                CornerRadius::ZERO,
-                palette.accent,
-            );
-        } else if response.hovered() {
-            ui.painter()
-                .rect_filled(rect, CornerRadius::ZERO, palette.surface_2);
-        }
-        let colour = if selected {
-            palette.accent_text
-        } else {
-            palette.text_2
-        };
-        icons::paint(
-            ui.painter(),
-            egui::Rect::from_min_size(
-                rect.min + vec2(18.0, (theme::RAIL_ROW - 15.0) / 2.0),
-                vec2(15.0, 15.0),
-            ),
-            view_icon(view),
-            if selected {
-                palette.accent_text
-            } else {
-                palette.text_4
-            },
-        );
-        ui.painter().text(
-            egui::pos2(rect.left() + 43.0, rect.center().y),
-            Align2::LEFT_CENTER,
-            view.label(),
-            FontId::proportional(13.0),
-            colour,
-        );
-        if let Some(count) = count {
-            paint_count(ui, rect, palette, count);
-        }
-        let hover = match count {
-            Some(count) => format!("{} · {}", view.subtitle(), count.sentence(view)),
-            None => view.subtitle().to_owned(),
-        };
-        let response = response.on_hover_text(hover);
-        if response.clicked() {
-            self.view = view;
-            self.search.clear();
-        }
-    }
-
-    fn page_header(&mut self, ui: &mut egui::Ui) {
-        // The age of the scan belongs in the overview, beside the counts it produced, and
-        // not in the window chrome or the page subtitle, where it would follow a person
-        // into every other view and answer a question they did not ask.
-        let subtitle = self.view.subtitle().to_owned();
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.label(
-                    RichText::new(self.view.label())
-                        .size(21.0)
-                        .family(theme::semibold()),
-                );
-                ui.label(RichText::new(subtitle).size(11.5).color(theme::muted(ui)));
-            });
-            if matches!(self.view, View::Processes | View::Startup | View::Listeners) {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    widgets::filter_field(ui, &mut self.search, "Filter…");
-                });
-            } else if self.view == View::Settings {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        RichText::new(if self.dark { "theme dark" } else { "theme light" })
-                            .size(11.0)
-                            .color(theme::muted(ui)),
-                    );
-                });
-            }
-        });
-    }
-
     fn modal(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
         if !self.confirm_elevate {
             return;
         }
-        let (_, open) = widgets::dialog(ctx, "Administrator scan", 440.0, |ui| {
+        let mut proceed = false;
+        let (_, open) = dialog(ctx, "Administrator scan", 440.0, |ui| {
             ui.label(
                 RichText::new(
                     "Windows will ask for consent before the elevated copy starts. The copy reads the machine, writes one snapshot, and exits.",
                 )
                 .size(11.5),
             );
-            widgets::dot_line(ui, theme::OK, "No deletion, quarantine or configuration change.");
-            widgets::dot_line(ui, theme::OK, "No service and no standing administrator process.");
-            widgets::dot_line(
+            widgets::icon_label(
                 ui,
-                theme::ATTENTION,
+                icons::Icon::Check,
+                "No deletion, quarantine or configuration change.",
+                Tone::Ok,
+            );
+            widgets::icon_label(
+                ui,
+                icons::Icon::Check,
+                "No service and no standing administrator process.",
+                Tone::Ok,
+            );
+            widgets::icon_label(
+                ui,
+                icons::Icon::Alert,
                 "The elevated copy can read data the standard window cannot.",
+                Tone::Warn,
             );
             ui.add_space(4.0);
             ui.horizontal(|ui| {
@@ -768,18 +624,22 @@ impl Ui {
                 }
                 if ui
                     .add(
-                        egui::Button::new(RichText::new("Continue").color(theme::ON_EMBER))
-                            .fill(theme::EMBER),
+                        egui::Button::new(RichText::new("Continue").color(look::accent_fg(ui)))
+                            .fill(look::accent(ui)),
                     )
                     .clicked()
                 {
-                    self.confirm_elevate = false;
-                    actions.push(Action::ScanElevated);
+                    proceed = true;
                 }
             });
         });
         if !open {
             self.confirm_elevate = false;
+            return;
+        }
+        if proceed {
+            self.confirm_elevate = false;
+            actions.push(Action::ScanElevated);
         }
     }
 
@@ -787,25 +647,21 @@ impl Ui {
         if !self.project_open {
             return;
         }
-        let mark = self.mark.clone();
-        let (_, open) = widgets::dialog(ctx, "About vn-ranger", 420.0, |ui| {
+        let (_, open) = dialog(ctx, "About vn-ranger", 420.0, |ui| {
             ui.horizontal(|ui| {
-                ui.add(egui::Image::new(egui::load::SizedTexture::new(
-                    mark.id(),
-                    vec2(56.0, 56.0),
-                )));
+                vn_ui::brand::tile_inline(ui, 56.0, &look::BRAND.mark);
                 ui.add_space(8.0);
                 ui.vertical(|ui| {
-                    ui.label(RichText::new("vn-ranger").size(16.0).family(theme::semibold()));
+                    ui.label(RichText::new("vn-ranger").size(16.0).family(fonts::semibold()));
                     ui.label(
                         RichText::new("A quiet ranger for your machine.")
                             .size(11.5)
-                            .color(theme::muted(ui)),
+                            .color(look::muted(ui)),
                     );
                 });
             });
             ui.add_space(6.0);
-            ui.label(RichText::new("Project page").size(10.5).color(theme::muted(ui)));
+            ui.label(RichText::new("Project page").size(10.5).color(look::muted(ui)));
             ui.add(
                 egui::Label::new(
                     RichText::new(PROJECT_URL)
@@ -821,7 +677,7 @@ impl Ui {
                     "Select the address to copy it. Ranger does not open a browser and makes no request of its own.",
                 )
                 .size(10.5)
-                .color(theme::muted(ui)),
+                .color(look::muted(ui)),
             );
             ui.add_space(2.0);
             if ui.button("Close").clicked() {
@@ -911,7 +767,7 @@ impl Ui {
                     ui.label(
                         RichText::new("Nothing matches.")
                             .size(11.0)
-                            .color(theme::muted(ui)),
+                            .color(look::muted(ui)),
                     );
                 }
             });
@@ -1017,50 +873,10 @@ impl Ui {
             .anchor(Align2::RIGHT_TOP, vec2(-16.0, 72.0))
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
-                dismiss = message_card(ui, self.dark, theme::BAD, error.as_str());
+                dismiss = message_card(ui, Tone::Danger, error.as_str());
             });
         if dismiss {
             self.error_dismissed = Some(error);
-        }
-        ctx.request_repaint_after(std::time::Duration::from_secs(1));
-    }
-
-    /// Draw the current status sentence as a message, not as a line of the page.
-    ///
-    /// A sentence like "the quarantine and the journal were read again" answers a thing the
-    /// person just did. Left under the page header it becomes part of the page and stays
-    /// there for the rest of the session, which reads as a state rather than as an
-    /// acknowledgement — so it is a message in the corner that goes away by itself.
-    fn notice(&mut self, ctx: &egui::Context, world: &World) {
-        let Some(text) = world.notice.clone() else {
-            self.notice_seen = None;
-            self.notice_dismissed = None;
-            return;
-        };
-        let now = world.now_unix;
-        match &self.notice_seen {
-            Some((shown, at)) if *shown == text => {
-                if !notice_is_fresh(*at, now) {
-                    return;
-                }
-            }
-            _ => {
-                self.notice_seen = Some((text.clone(), now));
-                self.notice_dismissed = None;
-            }
-        }
-        if self.notice_dismissed.as_deref() == Some(text.as_str()) {
-            return;
-        }
-        let mut dismiss = false;
-        egui::Area::new(notice_id())
-            .anchor(Align2::RIGHT_BOTTOM, vec2(-16.0, -16.0))
-            .order(egui::Order::Foreground)
-            .show(ctx, |ui| {
-                dismiss = message_card(ui, self.dark, theme::OK, text.as_str());
-            });
-        if dismiss {
-            self.notice_dismissed = Some(text);
         }
         ctx.request_repaint_after(std::time::Duration::from_secs(1));
     }
@@ -1080,7 +896,7 @@ impl Ui {
             .cloned();
         let mut remove = false;
         let mut keep = false;
-        let (_, open) = widgets::dialog(ctx, "Remove a startup entry", 460.0, |ui| {
+        let (_, open) = dialog(ctx, "Remove a startup entry", 460.0, |ui| {
             let Some(entry) = entry.as_ref() else {
                 ui.label(
                     RichText::new(
@@ -1088,7 +904,7 @@ impl Ui {
                          choose it again.",
                     )
                     .size(11.5)
-                    .color(theme::muted(ui)),
+                    .color(look::muted(ui)),
                 );
                 if ui.button("Close").clicked() {
                     keep = true;
@@ -1099,18 +915,14 @@ impl Ui {
             ui.label(
                 RichText::new(entry.name.as_str())
                     .size(13.0)
-                    .family(theme::semibold()),
+                    .family(fonts::semibold()),
             );
-            widgets::key_value(ui, "Lives in", surface.label());
-            widgets::key_value(ui, "Registered at", &entry.location);
-            widgets::key_value(ui, "Runs", &entry.command);
+            look::key_value(ui, "Lives in", surface.label());
+            look::key_value(ui, "Registered at", &entry.location);
+            look::key_value(ui, "Runs", &entry.command);
             ui.add_space(6.0);
             if let Some(refusal) = surface.refusal() {
-                ui.label(
-                    RichText::new(refusal.sentence())
-                        .size(11.0)
-                        .color(theme::ATTENTION),
-                );
+                ui.label(RichText::new(refusal.sentence()).size(11.0).color(look::warn(ui)));
                 if ui.button("Close").clicked() {
                     keep = true;
                 }
@@ -1122,7 +934,7 @@ impl Ui {
                      can put it back by hand. Nothing else on this machine changes.",
                 )
                 .size(11.0)
-                .color(theme::muted(ui)),
+                .color(look::muted(ui)),
             );
             ui.add_space(4.0);
             ui.horizontal(|ui| {
@@ -1164,11 +976,11 @@ impl Ui {
         let problem = change.check().err();
         let mut add = false;
         let mut close = false;
-        let (_, open) = widgets::dialog(ctx, "Add a startup entry", 480.0, |ui| {
+        let (_, open) = dialog(ctx, "Add a startup entry", 480.0, |ui| {
             ui.label(
                 RichText::new(format!("It goes into {}.", surface.label()))
                     .size(11.0)
-                    .color(theme::muted(ui)),
+                    .color(look::muted(ui)),
             );
             ui.add_space(4.0);
             ui.label(RichText::new("Name").size(11.0));
@@ -1187,11 +999,7 @@ impl Ui {
             ui.add_space(6.0);
             match problem {
                 Some(refusal) => {
-                    ui.label(
-                        RichText::new(refusal.sentence())
-                            .size(11.0)
-                            .color(theme::ATTENTION),
-                    );
+                    ui.label(RichText::new(refusal.sentence()).size(11.0).color(look::warn(ui)));
                 }
                 None => {
                     ui.label(
@@ -1200,7 +1008,7 @@ impl Ui {
                              Windows runs it at the next sign-in.",
                         )
                         .size(11.0)
-                        .color(theme::muted(ui)),
+                        .color(look::muted(ui)),
                     );
                 }
             }
@@ -1234,19 +1042,19 @@ impl Ui {
         let Some(finding) = self.suppress_target.clone() else {
             return;
         };
-        let (_, open) = widgets::dialog(ctx, "Suppress a finding", 440.0, |ui| {
-            ui.label(RichText::new(finding.title).size(12.5).family(theme::semibold()));
+        let (_, open) = dialog(ctx, "Suppress a finding", 440.0, |ui| {
+            ui.label(RichText::new(finding.title).size(12.5).family(fonts::semibold()));
             ui.label(
                 RichText::new(finding.subject_label.as_str())
                     .size(10.5)
-                    .color(theme::muted(ui)),
+                    .color(look::muted(ui)),
             );
             ui.label(
                 RichText::new(
                     "This hides one rule for one subject until it expires. It carries your reason, expires after 30 days, and hides nothing else.",
                 )
                 .size(11.0)
-                .color(theme::muted(ui)),
+                .color(look::muted(ui)),
             );
             ui.add(
                 egui::TextEdit::singleline(&mut self.suppress_reason)
@@ -1280,6 +1088,80 @@ impl Ui {
     }
 }
 
+/// The top bar's application controls, in the shell's status slot.
+///
+/// Everything a click asks for is collected in `actions`, and the two facts the frame needs
+/// afterwards — whether the project card was opened, and where its circle was drawn — are
+/// recorded in cells, because the closure may not borrow the window.
+fn status_bar(
+    ui: &mut egui::Ui,
+    world: &World,
+    led: LedState,
+    actions: &RefCell<Vec<Action>>,
+    project_rect: &Cell<egui::Rect>,
+    project: &Cell<bool>,
+) {
+    let button = project_button(ui).on_hover_text("About this project");
+    project_rect.set(button.rect);
+    if button.clicked() {
+        project.set(true);
+    }
+    let scan = ui.add_enabled(
+        !world.busy(),
+        egui::Button::new(
+            RichText::new("Scan now")
+                .size(12.5)
+                .family(fonts::semibold())
+                .color(look::accent_fg(ui)),
+        )
+        .fill(look::accent(ui))
+        .min_size(vec2(0.0, ACTION_HEIGHT)),
+    );
+    if scan.clicked() {
+        actions.borrow_mut().push(Action::Scan);
+    }
+    // The two sizes beside the ordinary scan. A quick scan is what a person reaches for
+    // while something is happening; a deep scan is the one that reads bytes and takes a
+    // while, so it is named.
+    ui.add_enabled_ui(!world.busy(), |ui| {
+        ui.menu_button("Size", |ui| {
+            for profile in vnr_core::ScanProfile::ALL {
+                if ui
+                    .button(profile.label())
+                    .on_hover_text(profile.one_line())
+                    .clicked()
+                {
+                    actions.borrow_mut().push(Action::ScanProfile(profile));
+                    ui.close();
+                }
+            }
+        })
+        .response
+        .on_hover_text("How much a scan reads");
+    });
+    if world.poll_enabled && world.poll_led {
+        poll_led(ui, led);
+    }
+    match &world.scan {
+        ScanState::Running(step) => {
+            ui.spinner();
+            ui.label(RichText::new(step.as_str()).size(11.5).color(look::muted(ui)));
+            if ui
+                .add(egui::Button::new(RichText::new("Cancel").size(10.5)).frame(false))
+                .on_hover_text("Stop after the collector that is running now.")
+                .clicked()
+            {
+                actions.borrow_mut().push(Action::CancelScan);
+            }
+        }
+        ScanState::Idle => {
+            if world.snapshot().is_some_and(|snapshot| snapshot.elevated) {
+                widgets::badge(ui, "ADMIN", Tone::Warn);
+            }
+        }
+    }
+}
+
 fn project_button(ui: &mut egui::Ui) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ACTION_HEIGHT, ACTION_HEIGHT), Sense::click());
     let painter = ui.painter();
@@ -1292,17 +1174,17 @@ fn project_button(ui: &mut egui::Ui) -> egui::Response {
     painter.circle_stroke(
         rect.center(),
         ACTION_HEIGHT / 2.0 - 0.5,
-        egui::Stroke::new(1.0, theme::border(ui)),
+        egui::Stroke::new(1.0, look::border(ui)),
     );
-    icons::paint(
+    icons::draw(
         painter,
         rect.shrink(ACTION_HEIGHT * 0.28),
-        icons::Icon::External,
         if response.hovered() {
             ui.visuals().strong_text_color()
         } else {
-            theme::muted(ui)
+            look::muted(ui)
         },
+        icons::Icon::External,
     );
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -1311,20 +1193,21 @@ fn poll_led(ui: &mut egui::Ui, state: LedState) {
     let (rect, response) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
     let center = rect.center();
     let painter = ui.painter();
+    let (ok, attention) = (look::ok(ui), look::warn(ui));
     match state {
         LedState::Flash => {
-            painter.circle_filled(center, 7.5, theme::OK.gamma_multiply(0.18));
-            painter.circle_filled(center, 3.5, theme::OK);
+            painter.circle_filled(center, 7.5, ok.gamma_multiply(0.18));
+            painter.circle_filled(center, 3.5, ok);
         }
         LedState::Steady => {
-            painter.circle_filled(center, 3.5, theme::OK.gamma_multiply(0.72));
+            painter.circle_filled(center, 3.5, ok.gamma_multiply(0.72));
         }
         LedState::Stalled => {
-            painter.circle_filled(center, 7.5, theme::ATTENTION.gamma_multiply(0.18));
-            painter.circle_filled(center, 3.5, theme::ATTENTION);
+            painter.circle_filled(center, 7.5, attention.gamma_multiply(0.18));
+            painter.circle_filled(center, 3.5, attention);
         }
         LedState::Off => {
-            painter.circle_filled(center, 2.5, theme::OK.gamma_multiply(0.35));
+            painter.circle_filled(center, 2.5, ok.gamma_multiply(0.35));
         }
     }
     let _ = response.on_hover_text(match state {
@@ -1338,152 +1221,37 @@ fn poll_led(ui: &mut egui::Ui, state: LedState) {
     });
 }
 
-fn rail_foot(ui: &mut egui::Ui, world: &World) {
-    let palette = theme::palette(ui.ctx());
-    egui::Panel::bottom("rail_foot")
-        .exact_size(theme::RAIL_FOOT)
-        .frame(
-            egui::Frame::new()
-                .fill(palette.surface)
-                .inner_margin(Margin::symmetric(18, 12)),
-        )
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let (rect, _) = ui.allocate_exact_size(vec2(13.0, 13.0), Sense::hover());
-                icons::paint(ui.painter(), rect, icons::Icon::Lock, palette.ok);
-                ui.label(
-                    RichText::new("Everything stays on this machine")
-                        .size(10.5)
-                        .color(palette.text_3),
-                );
-                if world.elevated {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        widgets::badge(ui, "ADMIN", theme::ATTENTION);
-                    });
-                }
-            });
-            ui.add_space(2.0);
-            ui.label(
-                RichText::new(format!("v{} · No network · No telemetry", world.version))
-                    .size(10.5)
-                    .color(palette.text_4),
-            );
-        });
-}
-
-/// What one rail item counts.
-#[derive(Clone, Copy)]
-struct Count {
-    value: usize,
-    urgent: bool,
-}
-
-impl Count {
-    /// The sentence under the pointer, naming what the number is.
-    fn sentence(self, view: View) -> String {
-        let one = self.value == 1;
-        match view {
-            View::Findings => match self.value {
-                0 => "no finding at attention severity".to_owned(),
-                1 => "1 finding at attention severity".to_owned(),
-                value => format!("{value} findings at attention severity"),
-            },
-            View::Processes => match self.value {
-                0 => "no process seen".to_owned(),
-                1 => "1 process seen".to_owned(),
-                value => format!("{value} processes seen"),
-            },
-            View::Startup => match self.value {
-                0 => "no startup item".to_owned(),
-                1 => "1 startup item".to_owned(),
-                value => format!("{value} startup items"),
-            },
-            View::Listeners => match self.value {
-                0 => "no listening socket".to_owned(),
-                1 => "1 listening socket".to_owned(),
-                value => format!("{value} listening sockets"),
-            },
-            View::Changes => match self.value {
-                0 => "no change since the baseline".to_owned(),
-                1 => "1 change since the baseline".to_owned(),
-                value => format!("{value} changes since the baseline"),
-            },
-            View::Packs => {
-                if one {
-                    "1 rule in the loaded pack".to_owned()
-                } else {
-                    format!("{} rules in the loaded pack", self.value)
-                }
-            }
-            View::Clean => {
-                if one {
-                    "1 entry in the last dry run".to_owned()
-                } else {
-                    format!("{} entries in the last dry run", self.value)
-                }
-            }
-            View::Actions => {
-                if one {
-                    "1 quarantined entry".to_owned()
-                } else {
-                    format!("{} quarantined entries", self.value)
-                }
-            }
-            View::Overview | View::Report | View::Settings => String::new(),
-        }
-    }
-}
-
-/// What each rail item counts, from the one world.
+/// What each rail item counts. The shell's badge is one number per screen.
 struct Counters {
-    findings: Option<Count>,
-    processes: Option<Count>,
-    startup: Option<Count>,
-    listeners: Option<Count>,
-    changes: Option<Count>,
-    packs: Option<Count>,
-    clean: Option<Count>,
-    actions: Option<Count>,
+    findings: Option<usize>,
+    processes: Option<usize>,
+    startup: Option<usize>,
+    listeners: Option<usize>,
+    changes: Option<usize>,
+    packs: Option<usize>,
+    clean: Option<usize>,
+    actions: Option<usize>,
 }
 
 impl Counters {
     fn from_world(world: &World) -> Self {
         let findings = world.snapshot().map(|_| {
-            let value = world
+            world
                 .findings
                 .iter()
                 .filter(|finding| finding.severity == vnr_core::Severity::Attention)
-                .count();
-            Count {
-                value,
-                urgent: value > 0,
-            }
+                .count()
         });
         let measured = world.snapshot().is_some() || world.live.is_some();
-        let processes = measured.then(|| Count {
-            value: world.processes().len(),
-            urgent: false,
-        });
-        let startup = world.snapshot().map(|snapshot| Count {
-            value: snapshot.autoruns.len(),
-            urgent: false,
-        });
-        let listeners = world.snapshot().map(|snapshot| Count {
-            value: snapshot.listeners.len(),
-            urgent: false,
-        });
-        let changes = world.baseline.as_ref().map(|_| Count {
-            value: world.changes.len(),
-            urgent: false,
-        });
-        let packs = world.packs.active.as_ref().map(|pack| Count {
-            value: pack.rules,
-            urgent: false,
-        });
-        let clean = world.clean.as_ref().map(|report| Count {
-            value: report.surfaces.iter().map(|surface| surface.entries()).sum(),
-            urgent: false,
-        });
+        let processes = measured.then(|| world.processes().len());
+        let startup = world.snapshot().map(|snapshot| snapshot.autoruns.len());
+        let listeners = world.snapshot().map(|snapshot| snapshot.listeners.len());
+        let changes = world.baseline.as_ref().map(|_| world.changes.len());
+        let packs = world.packs.active.as_ref().map(|pack| pack.rules);
+        let clean = world
+            .clean
+            .as_ref()
+            .map(|report| report.surfaces.iter().map(|surface| surface.entries()).sum());
         Self {
             findings,
             processes,
@@ -1493,14 +1261,11 @@ impl Counters {
             packs,
             clean,
             // The quarantine is a list the window already holds; zero is a real answer.
-            actions: Some(Count {
-                value: world.quarantine.len(),
-                urgent: false,
-            }),
+            actions: Some(world.quarantine.len()),
         }
     }
 
-    fn count_for(&self, view: View) -> Option<Count> {
+    fn count_for(&self, view: View) -> Option<usize> {
         match view {
             View::Findings => self.findings,
             View::Processes => self.processes,
@@ -1515,46 +1280,6 @@ impl Counters {
     }
 }
 
-/// Draw the small right-aligned count on a rail row.
-///
-/// The badge is painted rather than allocated as a widget, because the row itself is one
-/// allocation: a second one inside it would move the label to wherever egui placed the
-/// child, and the label's x is the rail's, not the row's.
-fn paint_count(ui: &egui::Ui, rect: egui::Rect, palette: theme::Palette, count: Count) {
-    let (foreground, fill) = if count.urgent {
-        (palette.warn, palette.warn_bg)
-    } else {
-        (palette.text_3, palette.surface_3)
-    };
-    let galley = ui
-        .painter()
-        .layout_no_wrap(count.value.to_string(), FontId::proportional(10.5), foreground);
-    let size = vec2(galley.size().x.max(10.0) + 12.0, galley.size().y + 3.0);
-    let badge = egui::Rect::from_min_size(
-        egui::pos2(rect.right() - 18.0 - size.x, rect.center().y - size.y / 2.0),
-        size,
-    );
-    ui.painter().rect_filled(badge, CornerRadius::same(9), fill);
-    ui.painter()
-        .galley(badge.min + vec2(6.0, 1.5), galley, foreground);
-}
-
-fn view_icon(view: View) -> icons::Icon {
-    match view {
-        View::Overview => icons::Icon::Overview,
-        View::Findings => icons::Icon::Shield,
-        View::Packs => icons::Icon::Report,
-        View::Processes => icons::Icon::Processes,
-        View::Startup => icons::Icon::Startup,
-        View::Listeners => icons::Icon::Listeners,
-        View::Changes => icons::Icon::Changes,
-        View::Clean => icons::Icon::Shield,
-        View::Actions => icons::Icon::Shield,
-        View::Report => icons::Icon::Report,
-        View::Settings => icons::Icon::Settings,
-    }
-}
-
 #[allow(deprecated)]
 fn palette_input_id() -> egui::Id {
     egui::Id::new("palette-input")
@@ -1564,14 +1289,6 @@ fn palette_input_id() -> egui::Id {
 fn toast_id() -> egui::Id {
     egui::Id::new("error-toast")
 }
-
-#[allow(deprecated)]
-fn notice_id() -> egui::Id {
-    egui::Id::new("notice-message")
-}
-
-/// How long a status sentence stays on screen, in seconds.
-pub(crate) const NOTICE_SECONDS: u64 = 6;
 
 /// The widest a message card grows before its sentence has to wrap.
 pub(crate) const MESSAGE_WIDTH: f32 = 420.0;
@@ -1585,11 +1302,13 @@ pub(crate) const MESSAGE_HEIGHT: f32 = 0.5;
 /// it wraps instead of running off the screen, and half the window's height at most, with a
 /// scrollbar for the rest. A card that grew with its text would cover the thing it is
 /// telling a person about.
-fn message_card(ui: &mut egui::Ui, dark: bool, colour: egui::Color32, text: &str) -> bool {
+fn message_card(ui: &mut egui::Ui, tone: Tone, text: &str) -> bool {
     let mut dismiss = false;
+    let palette = look::palette(ui);
+    let (colour, background, border) = tone.colours(&palette);
     egui::Frame::new()
-        .fill(theme::panel(dark))
-        .stroke(egui::Stroke::new(1.0, colour))
+        .fill(background)
+        .stroke(egui::Stroke::new(1.0, border))
         .corner_radius(egui::CornerRadius::same(8))
         .inner_margin(Margin::same(10))
         .show(ui, |ui| {
@@ -1613,13 +1332,36 @@ fn message_card(ui: &mut egui::Ui, dark: bool, colour: egui::Color32, text: &str
     dismiss
 }
 
-/// Whether a notice that appeared at `at` is still worth showing at `now`.
+/// A dialog, with one header size and one padding wherever it appears.
 ///
-/// A clock that went backwards leaves the notice on screen rather than dropping it: a
-/// message that vanished because the system time changed would look like a bug in the
-/// program rather than in the clock.
-fn notice_is_fresh(at: u64, now: u64) -> bool {
-    now.saturating_sub(at) <= NOTICE_SECONDS || now < at
+/// egui titles a window with `TextStyle::Heading`, which the page headings also use, so a
+/// dialog opened at that size reads as a page in a box. The scale is lowered for the lifetime
+/// of the window and put back afterwards, from the one table in `vn_ui::theme::text_styles`.
+///
+/// This is drawn with `egui::Window` rather than the kit's modal because the kit's close chip
+/// is the Portuguese word "fechar": ranger's interface is English, and adopting it would put a
+/// word from another product's language in a dialog. It is reported as a core gap.
+fn dialog<R>(
+    ctx: &egui::Context,
+    title: &str,
+    width: f32,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> (Option<R>, bool) {
+    ctx.all_styles_mut(|style| style.text_styles = theme::text_styles(theme::DIALOG_TITLE));
+    let mut open = true;
+    let inner = egui::Window::new(title)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .open(&mut open)
+        .show(ctx, |ui| {
+            ui.set_max_width(width);
+            ui.spacing_mut().item_spacing.y = 7.0;
+            add(ui)
+        })
+        .and_then(|response| response.inner);
+    ctx.all_styles_mut(|style| style.text_styles = theme::text_styles(theme::PAGE_HEADING));
+    (inner, open)
 }
 
 #[cfg(test)]
@@ -1729,7 +1471,7 @@ mod tests {
         egui::__run_test_ui(|root| {
             let ctx = root.ctx().clone();
             let mut ui = Ui::new(&ctx);
-            ui.view = view;
+            ui.set_view(view);
             let _ = ui.show(root, world);
         });
     }
@@ -1742,7 +1484,7 @@ mod tests {
         egui::__run_test_ui(|root| {
             let ctx = root.ctx().clone();
             let mut ui = Ui::new(&ctx);
-            ui.view = View::Actions;
+            ui.set_view(View::Actions);
             ui.clean.begin(&report);
             ui.clean.toggle_open("win.temp");
             let actions = ui.show(root, &world);
@@ -1758,7 +1500,7 @@ mod tests {
         egui::__run_test_ui(|root| {
             let ctx = root.ctx().clone();
             let mut ui = Ui::new(&ctx);
-            ui.view = View::Actions;
+            ui.set_view(View::Actions);
             ui.clean.begin(&report);
             ui.clean.ask();
             let actions = ui.show(root, &world);
@@ -1794,52 +1536,24 @@ mod tests {
 
     #[test]
     fn the_rail_groups_cover_every_page() {
-        // Eleven pages in two labelled groups, then Settings under the divider. A page
-        // added without a group would either repeat a label or disappear from the rail.
+        // Eleven pages in three labelled groups. A page added without a group would either
+        // repeat a label or disappear from the rail.
         assert_eq!(View::ALL.len(), 11);
         assert_eq!(View::ALL.last(), Some(&View::Settings));
         let mut groups: Vec<&str> = Vec::new();
         for view in View::ALL {
-            if view == View::Settings {
-                continue;
-            }
             if groups.last().copied() != Some(view.group()) {
                 groups.push(view.group());
             }
         }
-        assert_eq!(groups, ["Security", "Cleaning"]);
-    }
-
-    #[test]
-    fn the_rail_fits_in_the_smallest_window() {
-        // Measured from the rail's own parts: two group labels, eleven rows, the divider
-        // and Settings, and the privacy foot. A page added to `View::ALL` pushes the sum
-        // past the window's minimum and fails here, rather than hiding under the foot.
-        let groups = View::ALL
-            .iter()
-            .filter(|view| **view != View::Settings)
-            .map(|view| view.group())
-            .collect::<std::collections::BTreeSet<_>>()
-            .len() as f32;
-        let rows = View::ALL.len() as f32;
-        let list = 10.0                     // air above the first group
-            + groups * 26.0                 // label, its air, and its gap
-            + rows * theme::RAIL_ROW
-            + (rows - 1.0) * 2.0            // the two-point gap between rows
-            + 14.0 + 1.0 + 6.0 + theme::RAIL_ROW // divider and Settings
-            + theme::RAIL_FOOT;
-        let rail_height = theme::WINDOW_MIN[1] - theme::TOP_BAR;
-        assert!(
-            list <= rail_height,
-            "the rail needs {list} points and the smallest window gives it {rail_height}"
-        );
+        assert_eq!(groups, ["Security", "Cleaning", "Settings"]);
     }
 
     #[test]
     fn every_view_draws_with_an_empty_world() {
         let world = base_world(None, None);
         for view in View::ALL {
-            draw(view, &world);
+            draw(*view, &world);
         }
     }
 
@@ -1889,7 +1603,7 @@ mod tests {
             expires_unix: 2_000,
         });
         for view in View::ALL {
-            draw(view, &world);
+            draw(*view, &world);
         }
     }
 
@@ -1962,35 +1676,6 @@ mod tests {
         assert_eq!(led_state(true, Some(100), 100, Some(0.2)), LedState::Flash);
         assert_eq!(led_state(true, Some(100), 100, Some(0.5)), LedState::Steady);
         assert_eq!(led_state(true, Some(100), 101, None), LedState::Steady);
-    }
-
-    #[test]
-    fn a_status_sentence_goes_away_and_a_backwards_clock_does_not_eat_it() {
-        assert!(notice_is_fresh(100, 100));
-        assert!(notice_is_fresh(100, 100 + NOTICE_SECONDS));
-        assert!(!notice_is_fresh(100, 101 + NOTICE_SECONDS), "it has expired");
-        assert!(notice_is_fresh(100, 40), "a clock that jumped back keeps it");
-    }
-
-    #[test]
-    fn a_status_sentence_is_drawn_as_a_message_rather_than_as_page_text() {
-        let ctx = egui::Context::default();
-        let mut ui = Ui::new(&ctx);
-        let mut world = base_world(None, None);
-        world.notice = Some("The quarantine and the journal were read again.".to_owned());
-        let _ = frame(&ctx, &mut ui, &world, screen_input(Vec::new()));
-        // The sentence is remembered as a message, which is what the corner popup draws and
-        // what expires; the page header no longer reads it at all.
-        assert!(
-            ui.notice_seen
-                .as_ref()
-                .is_some_and(|(text, _)| text.contains("read again")),
-            "{:?}",
-            ui.notice_seen
-        );
-        world.notice = None;
-        let _ = frame(&ctx, &mut ui, &world, screen_input(Vec::new()));
-        assert!(ui.notice_seen.is_none(), "a cleared notice is forgotten");
     }
 
     #[test]

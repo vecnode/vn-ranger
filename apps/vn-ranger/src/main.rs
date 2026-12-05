@@ -15,16 +15,6 @@ mod worker;
 
 use std::path::{Path, PathBuf};
 
-/// The application's mark for the window: the crystal on the suite's ink tile.
-///
-/// The tile, not the bare mark. It is what the interface draws beside the name and what
-/// Windows and macOS show in a title bar, and its ink fill is what keeps a white crystal
-/// readable on a light title bar as well as a dark one (`assets/logo/BRAND.md`).
-const ICON: &[u8] = include_bytes!("../../../assets/logo/vn-ranger-app.rgba");
-
-/// The icon is square and this many pixels on a side.
-const ICON_SIZE: u32 = 64;
-
 fn main() -> eframe::Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
 
@@ -104,19 +94,9 @@ fn main() -> eframe::Result<()> {
     // measured on, so it is a flag rather than something the product does unasked.
     let soak = arg_value("--soak");
 
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(format!("vn-ranger {}", env!("CARGO_PKG_VERSION")))
-            .with_app_id("vn-ranger")
-            .with_inner_size(vnr_ui::theme::WINDOW_START)
-            .with_min_inner_size(vnr_ui::theme::WINDOW_MIN)
-            .with_icon(egui::IconData {
-                rgba: ICON.to_vec(),
-                width: ICON_SIZE,
-                height: ICON_SIZE,
-            }),
-        ..Default::default()
-    };
+    // The suite's window: the brand's geometry, its title and the icon rasterised from the
+    // same crystal the top bar draws, so there is no second asset to drift from it.
+    let options = vn_shell::launch::native_options(&vnr_ui::meta());
 
     eframe::run_native(
         "vn-ranger",
