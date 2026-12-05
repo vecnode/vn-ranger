@@ -5,9 +5,14 @@ machine, explains what is unusual, remembers a baseline, and — later, and care
 quarantines and cleans. It is written in **Rust only**: a native egui/eframe
 application, with **no Tauri, Electron, webview or JavaScript build step**.
 
-**Status:** v0.1.8 is the interface and distribution release this tree cuts: the grouped
-rail, the pinned light/dark theme, and the Windows-only gate and release with a source
-archive for macOS and Linux. It builds on v0.1.7, whose plan is
+**Status:** v0.1.9 is the port onto the shared foundation, `vn-core` v0.3.0: the window's
+chrome and kit, the folders, the instance lock, the battery, the atomic replace, the
+autostart entry, time and the scan interval, the hex pattern engine and the executable
+header are the suite's. [`docs/PORT-NOTES.md`](docs/PORT-NOTES.md) records what was deleted,
+what stayed and why, and the gaps found in the foundation. It builds on v0.1.8, the
+interface and distribution release — the grouped rail, the pinned light/dark theme, and the
+Windows-only gate and release with a source archive for macOS and Linux — which built on
+v0.1.7, whose plan is
 [`docs/PLAN-0.1.7.md`](docs/PLAN-0.1.7.md) and which superseded the M6 milestone in
 `docs/PLAN.md` §9. [`docs/NEXT.md`](docs/NEXT.md) says, item by item, what is built with its
 tests and what is deliberately not in this release and why. The read-only inventory, the local

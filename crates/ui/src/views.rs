@@ -9,7 +9,7 @@ use vnr_core::{age, utc};
 use crate::widgets::Tone;
 use crate::{
     Action, ChangeFilter, FindingSort, ProcessFilter, SortKey, TrayState, Ui, View, fonts, icons, look,
-    theme, widgets,
+    widgets,
 };
 
 const PROCESS_FOOTER: f32 = 190.0;
@@ -1483,32 +1483,8 @@ impl Ui {
     }
 
     pub(crate) fn settings(&mut self, ui: &mut egui::Ui, world: &crate::World, actions: &mut Vec<Action>) {
-        widgets::card(ui, |ui| {
-            widgets::micro_label(ui, "Theme", theme::palette(ui.ctx()).text_3);
-            ui.add_space(8.0);
-            // One row per theme, so the name and the sentence stay together when the
-            // window is narrow: a chip at the end of a line and its description on the
-            // next reads as two settings, which is the one thing this page must not do.
-            for (dark, name, looks) in [
-                (false, "Light", "white background, dark text"),
-                (true, "Dark", "dark background, light text"),
-            ] {
-                ui.horizontal_wrapped(|ui| {
-                    if widgets::chip(ui, self.dark == dark, name).clicked() && self.dark != dark {
-                        actions.push(Action::SetDark(dark));
-                    }
-                    widgets::caption(ui, looks);
-                });
-                ui.add_space(4.0);
-            }
-            ui.add_space(2.0);
-            widgets::caption(
-                ui,
-                "Saved in settings.json in the data folder, and applied to the whole window. \
-                 It changes no number and leaves this machine.",
-            );
-        });
-        ui.add_space(10.0);
+        // The theme switch is the shell's: the chrome's top bar carries it, and it persists
+        // the choice with the page. A second one here would be two controls for one setting.
         widgets::card(ui, |ui| {
             ui.label(RichText::new("Privacy").family(fonts::semibold()));
             ui.add_space(4.0);
