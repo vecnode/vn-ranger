@@ -46,7 +46,7 @@ impl Package {
 /// The folder name for one export: `triage-<utc>`, sortable and unambiguous.
 #[must_use]
 pub fn folder_name(now_unix: u64) -> String {
-    let stamp = vnr_core::time::format_utc(now_unix);
+    let stamp = vnr_core::utc(now_unix);
     // `2026-10-20 10:15:00` becomes `20261020T101500Z`: the digits keep their order, and the
     // `T` and `Z` make it an instant rather than a local reading.
     let digits: String = stamp.chars().filter(char::is_ascii_digit).collect();
@@ -143,7 +143,7 @@ fn readme(snapshot: &Snapshot, findings: &[Finding]) -> String {
         } else {
             "as the signed-in user"
         },
-        vnr_core::time::format_utc(snapshot.taken_at_unix),
+        vnr_core::utc(snapshot.taken_at_unix),
         snapshot.profile.label(),
         snapshot.processes.len(),
         snapshot.autoruns.len(),

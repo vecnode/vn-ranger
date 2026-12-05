@@ -11,8 +11,8 @@
 //! linked, which is what keeps this application MIT while reading the format the ecosystem
 //! writes.
 
-use super::pattern;
 use super::{Offset, Signature, Target};
+use vn_signature::pattern::{Limits, Pattern};
 
 /// The longest name a signature may carry.
 pub const MAX_NAME: usize = 128;
@@ -37,7 +37,8 @@ pub fn parse_line(line: &str, number: u32) -> Result<Signature, String> {
     let name = validate_name(fields[0])?;
     let target = parse_target(fields[1])?;
     let offset = Offset::parse(fields[2]).map_err(|reason| format!("the offset: {reason}"))?;
-    let compiled = pattern::compile(fields[3]).map_err(|reason| format!("the pattern: {reason}"))?;
+    let compiled =
+        Pattern::compile(fields[3], &Limits::default()).map_err(|error| format!("the pattern: {error}"))?;
     let min_level = fields
         .get(4)
         .map(|level| parse_level(level, "minimum"))

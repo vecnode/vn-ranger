@@ -5,20 +5,17 @@
 //! the binary with `--elevated-scan <file>`. The operating system asks for consent,
 //! the copy writes one snapshot, and it exits. The window that asked stays
 //! unelevated, and nothing is deleted with the elevated token.
+//!
+//! The fact of elevation is [`vn_platform::elevation`]'s. The *act* of asking the system
+//! for it stays here: `vn-platform` reports, and never raises a prompt — that is an
+//! application's decision about when to interrupt a person.
 
 use std::path::Path;
 
 /// Whether the current process is running with elevated rights.
 #[must_use]
 pub fn is_elevated() -> bool {
-    #[cfg(windows)]
-    {
-        is_elevated::is_elevated()
-    }
-    #[cfg(unix)]
-    {
-        nix::unistd::Uid::effective().is_root()
-    }
+    vn_platform::elevation::is_elevated()
 }
 
 /// Whether this build can ask the operating system to elevate.

@@ -22,9 +22,10 @@
 //! [`Scan::exhausted`] rather than silently stopping.
 
 pub mod ndb;
-pub mod pattern;
 
-pub use pattern::{Pattern, Token};
+// The hex vocabulary and its matching budget are `vn-signature`'s: one compiled pattern,
+// one bounded search, one counter that a hostile pattern cannot outspend.
+pub use vn_signature::pattern::{Budget, Pattern, Token};
 
 /// How many matching steps one scan may spend.
 ///
@@ -41,55 +42,6 @@ pub const MAX_SIGNATURES: usize = 100_000;
 
 /// The longest one signature line may be.
 pub const MAX_LINE: usize = 8 * 1024;
-
-/// A matching budget, counted in token visits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Budget {
-    remaining: u64,
-    exhausted: bool,
-}
-
-impl Budget {
-    /// A budget that may spend this many steps.
-    #[must_use]
-    pub fn new(steps: u64) -> Self {
-        Self {
-            remaining: steps,
-            exhausted: false,
-        }
-    }
-
-    /// Spend some steps. `false` means the budget is now exhausted and the caller must stop.
-    pub fn spend(&mut self, steps: u64) -> bool {
-        if self.exhausted {
-            return false;
-        }
-        match self.remaining.checked_sub(steps) {
-            Some(remaining) => {
-                self.remaining = remaining;
-                true
-            }
-            None => {
-                self.remaining = 0;
-                self.exhausted = true;
-                false
-            }
-        }
-    }
-
-    /// Whether the budget ran out. A scan that stopped here did not finish, and must not be
-    /// reported as a clean file.
-    #[must_use]
-    pub fn exhausted(&self) -> bool {
-        self.exhausted
-    }
-
-    /// How much is left, for a diagnostic.
-    #[must_use]
-    pub fn remaining(&self) -> u64 {
-        self.remaining
-    }
-}
 
 /// The file type a signature applies to, as ClamAV numbers them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

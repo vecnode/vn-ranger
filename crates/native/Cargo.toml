@@ -20,6 +20,10 @@ content-scan = ["dep:yara-x"]
 
 [dependencies]
 vnr-core = { workspace = true }
+vn-core = { workspace = true }
+vn-platform = { workspace = true }
+vn-signature = { workspace = true }
+vn-binary = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 log = { workspace = true }

@@ -326,7 +326,7 @@ fn record_startup(problem: &str) {
         .map_or(0, |elapsed| elapsed.as_secs());
     let line = format!(
         "{} vn-ranger {}: {problem}\n",
-        vnr_core::time::format_utc(now),
+        vnr_core::utc(now),
         env!("CARGO_PKG_VERSION")
     );
     let path = vnr_native::paths::data_dir().join("startup.log");

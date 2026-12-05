@@ -20,11 +20,9 @@ pub mod pack;
 pub mod recovery;
 pub mod report;
 pub mod rules;
-pub mod schedule;
 pub mod sigma;
 pub mod signature;
 pub mod skills;
-pub mod time;
 pub mod timeline;
 pub mod watch;
 
@@ -47,3 +45,25 @@ pub use signature::{HashAlgorithm, HashSignature, SignatureSet};
 pub use skills::{Capability, Kind as SkillKind, SkillMeta, capabilities, read_meta};
 pub use timeline::{CSV_HEADER, EventKind, Timeline, TimelineEvent, to_csv};
 pub use watch::{Debounce, FileTouch};
+
+/// The suite's time vocabulary: ISO-8601 instants, ages and measured durations.
+pub use vn_core::time;
+
+/// A Unix second count as the ISO-8601 instant the interface and the reports print.
+///
+/// `u64` because that is what a scan stamps; `vn_core::time` takes an `i64` because a
+/// timestamp before 1970 is still a timestamp. Nothing ranger records is before 1970.
+#[must_use]
+pub fn utc(unix: u64) -> String {
+    time::format_unix(unix as i64)
+}
+
+/// How long ago something happened, in the words a person reads.
+///
+/// A timestamp of zero is "never recorded", which is the value a collector leaves when it
+/// found nothing — not 1970. The unit is the suite's: seconds, minutes, hours, days, weeks,
+/// months or years, and a month is thirty days.
+#[must_use]
+pub fn age(now_unix: u64, then_unix: u64) -> String {
+    time::Age::between(now_unix as i64, then_unix as i64).to_string()
+}

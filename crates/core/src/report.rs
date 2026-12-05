@@ -17,7 +17,7 @@ pub fn to_markdown(snapshot: &Snapshot, findings: &[Finding]) -> String {
     let _ = writeln!(
         out,
         "Generated {} on {} {} ({}).",
-        crate::time::format_utc(snapshot.taken_at_unix),
+        crate::utc(snapshot.taken_at_unix),
         clean(&snapshot.host.os),
         clean(&snapshot.host.version),
         clean(&snapshot.host.arch)
@@ -166,9 +166,7 @@ pub fn to_markdown(snapshot: &Snapshot, findings: &[Finding]) -> String {
                 process.pid,
                 cell(&process.name),
                 cell(process.user.as_deref().unwrap_or("—")),
-                process
-                    .started_at_unix
-                    .map_or_else(|| "—".to_owned(), crate::time::format_utc),
+                process.started_at_unix.map_or_else(|| "—".to_owned(), crate::utc),
                 cell(process.exe.as_deref().unwrap_or("—"))
             );
         }

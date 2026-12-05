@@ -3,8 +3,8 @@
 
 use egui::{Align, Layout, RichText, Sense};
 use egui_extras::{Column, TableBuilder};
-use vnr_core::time::{describe_age, format_utc};
 use vnr_core::{AutorunScope, ProcessFact, Snapshot};
+use vnr_core::{age, utc};
 
 use crate::widgets::Tone;
 use crate::{
@@ -48,7 +48,7 @@ impl Ui {
             ui,
             &format!(
                 "Scanned {} · took {} · {} collectors",
-                describe_age(world.now_unix, snapshot.taken_at_unix),
+                age(world.now_unix, snapshot.taken_at_unix),
                 describe_duration(snapshot.duration_ms),
                 snapshot.collectors.len()
             ),
@@ -121,7 +121,7 @@ impl Ui {
                     ui.label(
                         RichText::new(format!(
                             "Accepted {} ago. {} difference(s) from it now.",
-                            describe_age(world.now_unix, baseline.taken_at_unix),
+                            age(world.now_unix, baseline.taken_at_unix),
                             world.changes.len()
                         ))
                         .size(11.0)
@@ -450,7 +450,7 @@ impl Ui {
             .live
             .as_ref()
             .filter(|live| !live.items.is_empty())
-            .map(|live| describe_age(world.now_unix, live.at_unix));
+            .map(|live| age(world.now_unix, live.at_unix));
         let live_note = if live_age.is_some() { " · live" } else { "" };
         let groups = lines
             .iter()
@@ -599,7 +599,7 @@ impl Ui {
                                     ui.label(
                                         RichText::new(process.started_at_unix.map_or_else(
                                             || "—".to_owned(),
-                                            |then| describe_age(world.now_unix, then),
+                                            |then| age(world.now_unix, then),
                                         ))
                                         .size(11.5)
                                         .color(look::muted(ui)),
@@ -1083,7 +1083,7 @@ impl Ui {
                     }
                 }
                 Some(baseline) => {
-                    look::key_value(ui, "Accepted", &format_utc(baseline.taken_at_unix));
+                    look::key_value(ui, "Accepted", &utc(baseline.taken_at_unix));
                     ui.add_space(6.0);
                     if changes.is_empty() {
                         ui.label(
@@ -1238,7 +1238,7 @@ impl Ui {
         widgets::card(ui, |ui| {
             ui.label(RichText::new("This scan").family(fonts::semibold()));
             ui.add_space(4.0);
-            look::key_value(ui, "Generated", &format_utc(snapshot.taken_at_unix));
+            look::key_value(ui, "Generated", &utc(snapshot.taken_at_unix));
             look::key_value(ui, "Duration", &format!("{} ms", snapshot.duration_ms));
             look::key_value(ui, "Elevated", if snapshot.elevated { "yes" } else { "no" });
             look::key_value(
@@ -1908,7 +1908,7 @@ impl Ui {
                         RichText::new(format!(
                             "{} — until {}",
                             suppression.reason,
-                            format_utc(suppression.expires_unix)
+                            utc(suppression.expires_unix)
                         ))
                         .size(10.0)
                         .color(look::muted(ui)),
@@ -2333,7 +2333,7 @@ fn process_detail_body(ui: &mut egui::Ui, process: &ProcessFact, now: u64) {
             "Started",
             &process
                 .started_at_unix
-                .map_or_else(|| "—".to_owned(), |then| describe_age(now, then)),
+                .map_or_else(|| "—".to_owned(), |then| age(now, then)),
         );
     });
     if let Some(path) = &process.exe
@@ -2507,7 +2507,7 @@ fn change_row(ui: &mut egui::Ui, change: &vnr_core::Change) {
 fn event_row(ui: &mut egui::Ui, event: &vnr_core::TimelineEvent) {
     ui.horizontal_wrapped(|ui| {
         ui.label(
-            RichText::new(format_utc(event.at_unix))
+            RichText::new(utc(event.at_unix))
                 .size(10.5)
                 .monospace()
                 .color(look::muted(ui)),

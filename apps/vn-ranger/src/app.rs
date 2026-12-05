@@ -14,6 +14,12 @@ use crate::worker::{self, ScanMessage};
 /// How often the soak recorder appends a sample.
 const SOAK_INTERVAL_SECONDS: u64 = 60;
 
+/// How often a resident ranger rescans, before the seeded spread.
+///
+/// Six hours, give or take a tenth: often enough to notice, rare enough that a laptop on
+/// battery is not woken for it.
+const SCAN_EVERY_SECS: u64 = 6 * 60 * 60;
+
 /// What one dry run sends back from its thread: the report the interface draws, and the walk
 /// itself, which is the only list the action path may remove from.
 type CleanJob = (
@@ -42,9 +48,10 @@ pub struct App {
     /// notice per event.
     journal_reported: bool,
     /// How often a resident ranger rescans, and how much the interval may drift.
-    plan: vnr_core::schedule::Plan,
-    /// Mixed into the jitter, so two machines opened together do not scan together.
-    schedule_seed: u64,
+    ///
+    /// The seeded spread is the suite's: two machines opened together do not scan together,
+    /// and the same machine idles the same way across launches.
+    schedule: vn_core::schedule::Interval,
     /// When the next scheduled scan is due.
     next_scan_unix: u64,
     /// The clock as the previous frame saw it, which is how a resume is noticed.
@@ -226,9 +233,9 @@ impl App {
             // applied at every launch rather than on a timer nobody would notice.
             let _ = journal.prune(now_unix());
         }
-        let plan = vnr_core::schedule::Plan::DEFAULT;
         let schedule_seed = u64::from(std::process::id()) ^ now_unix();
-        let next_scan_unix = vnr_core::schedule::next_at(now_unix(), plan, schedule_seed);
+        let schedule = vn_core::schedule::Interval::new(SCAN_EVERY_SECS, 10, schedule_seed);
+        let next_scan_unix = now_unix().saturating_add(schedule.period(now_unix()));
         // The rules that are not compiled in. A pack that cannot load leaves the built-ins
         // running and says so; it never stops the program and it never stops a scan.
         let loaded = crate::packs::load(&mut journal);
@@ -254,8 +261,7 @@ impl App {
             deep_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             clean_job: None,
             journal_reported,
-            plan,
-            schedule_seed,
+            schedule,
             next_scan_unix,
             last_frame_unix: now_unix(),
             clean_previews: Vec::new(),
@@ -447,7 +453,7 @@ impl App {
             .take(200)
             .map(|entry| vnr_ui::JournalRow {
                 seq: entry.seq,
-                at_label: vnr_core::time::format_utc(entry.at),
+                at_label: vnr_core::utc(entry.at),
                 kind: entry.kind.label(),
                 action: entry.action.map(|action| action.label()),
                 subject: entry.subject.clone().unwrap_or_default(),
@@ -464,7 +470,7 @@ impl App {
                 id: summary.id,
                 original_path: summary.manifest.original_path,
                 bytes: summary.manifest.size,
-                at_label: vnr_core::time::format_utc(summary.manifest.quarantined_at),
+                at_label: vnr_core::utc(summary.manifest.quarantined_at),
                 reason: summary.manifest.reason,
                 hash_short: summary.manifest.sha256.chars().take(12).collect(),
             })
@@ -869,7 +875,7 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
-        if !vnr_native::instance::take_wake(&vnr_native::paths::wake_path()) {
+        if !vnr_native::instance::take_wake() {
             return;
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
@@ -1323,7 +1329,7 @@ impl App {
                             .to_owned(),
                     );
                 } else {
-                    self.next_scan_unix = vnr_core::schedule::next_at(now, self.plan, self.schedule_seed);
+                    self.next_scan_unix = now.saturating_add(self.schedule.period(now));
                     self.world.notice = Some("Scheduled scans are back on.".to_owned());
                 }
                 self.world.paused = self.paused;
@@ -1348,10 +1354,7 @@ impl App {
                 match vnr_native::store::save_suppressions(&self.world.suppressions) {
                     Ok(()) => {
                         self.world.error = None;
-                        self.world.notice = Some(format!(
-                            "Suppressed until {}.",
-                            vnr_core::time::format_utc(expires)
-                        ));
+                        self.world.notice = Some(format!("Suppressed until {}.", vnr_core::utc(expires)));
                     }
                     Err(error) => {
                         self.world.error = Some(format!(
@@ -1841,7 +1844,7 @@ impl App {
         let now = now_unix();
         let gap = now.saturating_sub(self.last_frame_unix);
         // The poll beats every two seconds; three missed beats is a lid that closed.
-        if vnr_core::schedule::resumed(self.last_frame_unix, now, 2)
+        if vn_core::schedule::slept_through(self.last_frame_unix as i64, now as i64, 2)
             && self.world.snapshot.is_some()
             && !self.world.busy()
         {
@@ -1849,19 +1852,16 @@ impl App {
                 "{gap} seconds passed between two frames; the machine was probably asleep, so one scan runs now."
             )));
             self.start_scan(ctx, false);
-            self.next_scan_unix = vnr_core::schedule::next_at(now, self.plan, self.schedule_seed);
+            self.next_scan_unix = now.saturating_add(self.schedule.period(now));
         }
         self.last_frame_unix = now;
 
-        if self.world.snapshot.is_some()
-            && !self.world.busy()
-            && vnr_core::schedule::is_due(now, self.next_scan_unix)
-        {
-            if self.world.skip_on_battery && vnr_native::power::source().is_battery() {
+        if self.world.snapshot.is_some() && !self.world.busy() && now >= self.next_scan_unix {
+            if self.world.skip_on_battery && vnr_native::power::on_battery() {
                 // Postponed, not cancelled: the next interval is scheduled as usual, and the
                 // journal says why nothing ran, so a quiet day is not mistaken for a clean
                 // one.
-                self.next_scan_unix = vnr_core::schedule::next_at(now, self.plan, self.schedule_seed);
+                self.next_scan_unix = now.saturating_add(self.schedule.period(now));
                 self.note(
                     Draft::event("scheduled scan waited").with_reason(
                         "the machine is on battery and the person asked scheduled scans to wait",
@@ -1871,10 +1871,10 @@ impl App {
             }
             self.note(Draft::event("scheduled scan").with_reason(&format!(
                 "the {}-hour interval came round",
-                self.plan.every_secs / 3600
+                SCAN_EVERY_SECS / 3600
             )));
             self.start_scan(ctx, false);
-            self.next_scan_unix = vnr_core::schedule::next_at(now, self.plan, self.schedule_seed);
+            self.next_scan_unix = now.saturating_add(self.schedule.period(now));
         }
     }
 }
