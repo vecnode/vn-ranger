@@ -4,6 +4,17 @@ All notable changes to vn-ranger are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.10] - 2026-12-06
+
+The foundation moves from `vn-core` v0.3.0 to v0.3.5. Nothing ranger detects or draws
+changed; the pins and the patch bump are the whole release.
+
+### Changed
+
+- **The foundation is `v0.3.5`.** `vn-core`, `vn-platform`, `vn-ui`, `vn-shell`, `vn-sys`,
+  `vn-signature` and `vn-binary` move together. The 0.3.5 `Upgrading` note is additive for
+  this port: the two new `GraphError` variants and `Params::remove` are not used here.
+
 ## [0.1.9] - 2026-12-05
 
 The release that puts the window, the machine's folders and the signatures on the shared
