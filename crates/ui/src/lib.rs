@@ -1305,7 +1305,7 @@ pub(crate) const MESSAGE_HEIGHT: f32 = 0.5;
 fn message_card(ui: &mut egui::Ui, tone: Tone, text: &str) -> bool {
     let mut dismiss = false;
     let palette = look::palette(ui);
-    let (colour, background, border) = tone.colours(&palette);
+    let (colour, background, border) = widgets::colours(tone, &palette);
     egui::Frame::new()
         .fill(background)
         .stroke(egui::Stroke::new(1.0, border))

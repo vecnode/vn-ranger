@@ -5,7 +5,7 @@ machine, explains what is unusual, remembers a baseline, and — later, and care
 quarantines and cleans. It is written in **Rust only**: a native egui/eframe
 application, with **no Tauri, Electron, webview or JavaScript build step**.
 
-**Status:** v0.1.9 is the port onto the shared foundation, `vn-core` v0.3.0: the window's
+**Status:** v0.1.10 is the port onto the shared foundation, `vn-core` v0.3.5: the window's
 chrome and kit, the folders, the instance lock, the battery, the atomic replace, the
 autostart entry, time and the scan interval, the hex pattern engine and the executable
 header are the suite's. [`docs/PORT-NOTES.md`](docs/PORT-NOTES.md) records what was deleted,
